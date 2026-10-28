@@ -22,6 +22,8 @@ Until 1.0.0, releases stay on 0.x: `Added` bumps minor, `Fixed`/`Changed` (and t
 
 ### Fixed
 
+- During a deploy or a settings change, the old and new Pixel no longer both answer the same command (Discord refused one of them: "Discord expired /admin before Pixel acknowledged it"), run background work twice, or mark the bot offline after the new one came online. The newest instance writes its ID to `data/instance.lease` on the file share once it's connected and answers from then on; the old one stands by until Azure stops it. See [ADR 0021](docs/adr/0021-instance-lease.md).
+
 - **Discord role sync** keeps an admin's level change across restarts until Discord confirms it for every linked account. The private admin panel flags pending changes. Before upgrading with two-way sync enabled, reconcile any old failed pushes using the [runbook](docs/runbook.md#role-sync-recovery) (#262).
 - **Door control** restores the last saved setting even after a crash. Missing or invalid state starts off. A failed save leaves control off in memory and warns admins. Switching off cancels unsent Home Assistant, OpenR and parking gate requests even across a quick re-enable. Requests already sent may still take effect (#261).
 
