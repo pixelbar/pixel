@@ -16,6 +16,7 @@ Until 1.0.0, releases stay on 0.x: `Added` bumps minor, `Fixed`/`Changed` (and t
 ### Fixed
 
 - **/schedule edit preview matches the saved view and the real post** (#242, Sentry PIXEL-2D). After editing a message, the draft no longer shows the raw stored template (`{{date}}`, `<@id>`) in the same place as the filled preview: that slot is always filled for the next post, like the schedule panel and what actually goes out. The panel title and Name field are filled the same way, auto-names refresh when the text changes (a Rename still sticks), and auto-names no longer keep raw mention markup.
+- **Release notes are posted again when a new version comes online.** The image never contained `CHANGELOG.md`, and Pixel looked the notes up by the git SHA the image was built from instead of the `package.json` version, so every release channel stayed silent. The image now ships `CHANGELOG.md` and the notes are found by version. A version that was never announced is posted on the first start after this deploy.
 
 ## [0.28.1] - 2026-11-28
 
