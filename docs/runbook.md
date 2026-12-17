@@ -323,6 +323,10 @@ Members can post a closing-time reminder with `/closing-time`, and Pixel posts t
 
 The destination is a channel ID on purpose: do not hard-code a Discord channel in the code.
 
+## Food wishlist alerts
+
+Choose a private admin channel in `/admin` → Announcements → **Set notification channel…** → **Food alerts**. Pixel posts there when someone adds a new `/food` wishlist entry or reports an item out of stock. Adding a requester to an existing entry sends no alert. An existing food alert channel also receives new-entry notices after deployment. If the setting is empty, the wishlist still works without channel alerts.
+
 ## Mastodon
 
 Pixel can toot announcements to a configured Mastodon account. It is **outbound only**: it never reads mentions, replies or DMs. Features do not change — they still hand a typed announcement to the announcer. No instance or account is hard-coded.

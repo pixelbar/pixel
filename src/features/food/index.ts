@@ -78,7 +78,7 @@ const ACTIONS = {
 export type FoodDeps = {
 	wishlist: FoodWishlistStore;
 	poster?: Pick<ChannelPosts, "post">;
-	/** Optional channel ID for out-of-stock alerts to admins. Read fresh each alert. */
+	/** Optional channel ID for wishlist additions and out-of-stock reports. Read fresh each alert. */
 	alertChannelId?: () => string | undefined;
 	logger: Logger;
 	now?: () => Date;
@@ -396,12 +396,12 @@ export function createFoodFeature(deps: FoodDeps): Feature {
 		return `✅ Added you to the request for **${escapeMarkdown(item.name)}**.`;
 	}
 
-	function addItem(
+	async function addItem(
 		principal: Principal,
 		itemName: string,
 		logger: Logger,
 		forceNew: boolean,
-	): ActionResult {
+	): Promise<ActionResult> {
 		usable();
 		const trimmed = itemName.trim();
 		if (!trimmed) {
@@ -416,10 +416,9 @@ export function createFoodFeature(deps: FoodDeps): Feature {
 		const by = { ref: actorRef(principal), name: principal.displayName };
 		const wishlist = deps.wishlist.wishlist();
 		const exact = deps.wishlist.find(trimmed);
-		const soft = exact ? undefined : findSoftMatch(trimmed, wishlist);
-		const target = exact ?? soft;
+		const target = exact ?? (forceNew ? undefined : findSoftMatch(trimmed, wishlist));
 
-		if (target && !forceNew) {
+		if (target) {
 			const already = target.requesters.some((r) => r.ref === by.ref);
 			if (already) {
 				return {
@@ -457,13 +456,33 @@ export function createFoodFeature(deps: FoodDeps): Feature {
 		logger.info(
 			{
 				event: "food.item_added",
-				item: item.name,
 				...actorLogFields(principal),
 			},
 			"added an item to the food wishlist",
 		);
+		const name = escapeMarkdown(item.name);
+		const notices = [`✅ Added **${name}** to the wishlist.`];
+		const alertChannelId = deps.alertChannelId?.();
+		if (deps.poster && alertChannelId) {
+			try {
+				await deps.poster.post(alertChannelId, {
+					kind: "message",
+					text: `**${name}** was added to the food wishlist.`,
+				});
+			} catch {
+				logger.warn(
+					{
+						event: "food.add_alert_failed",
+						channelId: alertChannelId,
+						...actorLogFields(principal),
+					},
+					"could not post a new food wishlist item",
+				);
+				notices.push("Pixel couldn't post the channel notification.");
+			}
+		}
 		return {
-			reply: createPanel([`✅ Added **${escapeMarkdown(item.name)}** to the wishlist.`], principal),
+			reply: createPanel(notices, principal),
 		};
 	}
 
