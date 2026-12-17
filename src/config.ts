@@ -184,7 +184,7 @@ const envSchema = z
 			if (typeof v === "string" && /^(off|none)$/i.test(v.trim())) return undefined;
 			return v;
 		}, optional(snowflake)),
-		// Unset, empty, "off" or "none" turns food out-of-stock alerts off.
+		// Legacy seed for the admin-managed food alerts channel.
 		DISCORD_FOOD_ALERT_CHANNEL_ID: z.preprocess((v) => {
 			if (typeof v === "string" && /^(off|none)$/i.test(v.trim())) return undefined;
 			return v;
@@ -364,7 +364,7 @@ export type Config = {
 			closingTimeChannelId: string | undefined;
 			/** Every parking change, for admins to watch. Undefined means off. */
 			parkingChannelId: string | undefined;
-			/** Out-of-stock food alerts to admins. Undefined means off. */
+			/** Legacy seed for the food alerts channel. */
 			foodAlertChannelId: string | undefined;
 		};
 		/**

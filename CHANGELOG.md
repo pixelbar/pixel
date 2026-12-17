@@ -9,6 +9,10 @@ Until 1.0.0, releases stay on 0.x: `Added` bumps minor, `Fixed`/`Changed` (and t
 
 ## [Unreleased]
 
+### Added
+
+- **`/food`** posts new wishlist entries to the existing **Food alerts** channel set in `/admin` → Announcements. Joining an existing request sends no notification.
+
 ### Changed
 
 - **/schedule draft button says Save** (#243, Sentry PIXEL-2E). New and edited drafts both use **Save** (was **Schedule** for new, **Save changes** for edits), and creating one now confirms with **Saved.** like an edit, so the label isn't read as "show the schedule".

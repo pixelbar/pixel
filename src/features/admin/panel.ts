@@ -933,9 +933,9 @@ export function createAdminPanel(deps: AdminPanelDeps): {
 								description: "Every parking change (admin-only channel)",
 							},
 							{
-								label: "Food out-of-stock alerts",
+								label: "Food alerts",
 								value: "foodAlert",
-								description: "Food wishlist out-of-stock alerts (admin-only channel)",
+								description: "New wishlist items and out-of-stock reports (admin-only channel)",
 							},
 						],
 					},

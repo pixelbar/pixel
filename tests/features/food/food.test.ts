@@ -175,7 +175,7 @@ describe("/food", () => {
 
 describe("food.add", () => {
 	it("adds a new item to the wishlist", async () => {
-		const { act, wishlist } = setup();
+		const { act, wishlist, poster } = setup();
 		const result = await act("food.add", { item: "Club-Mate" }, alice);
 
 		if (!("reply" in result)) throw new Error("Expected reply");
@@ -184,10 +184,33 @@ describe("food.add", () => {
 		expect(wishlist.find("Club-Mate")?.requesters).toEqual([
 			{ ref: actorRef(alice), name: "Alice" },
 		]);
+		expect(poster.post).not.toHaveBeenCalled();
+	});
+
+	it("posts new entries to the food alert channel with the item name escaped", async () => {
+		const { act, poster } = setup({ alertChannelId: IDS.admin });
+		await act("food.add", { item: "Dark *chocolate*" }, alice);
+
+		expect(poster.post).toHaveBeenCalledExactlyOnceWith(IDS.admin, {
+			kind: "message",
+			text: "**Dark \\*chocolate\\*** was added to the food wishlist.",
+		});
+	});
+
+	it("keeps the saved entry and confirms it if the channel post fails", async () => {
+		const { act, poster, wishlist } = setup({ alertChannelId: IDS.admin });
+		poster.post.mockRejectedValueOnce(new Error("Discord unavailable"));
+
+		const result = await act("food.add", { item: "Club-Mate" }, alice);
+
+		if (!("reply" in result)) throw new Error("Expected reply");
+		expect(main(result.reply)).toContain("Added **Club-Mate**");
+		expect(main(result.reply)).toContain("couldn't post the channel notification");
+		expect(wishlist.find("Club-Mate")).toBeDefined();
 	});
 
 	it("merges requests for the same item", async () => {
-		const { act, wishlist } = setup();
+		const { act, wishlist, poster } = setup({ alertChannelId: IDS.admin });
 		await act("food.add", { item: "Club-Mate" }, alice);
 		const result = await act("food.add", { item: "club-mate" }, bob);
 
@@ -196,6 +219,7 @@ describe("food.add", () => {
 		expect(wishlist.wishlist()).toHaveLength(1);
 		const item = wishlist.find("Club-Mate");
 		expect(item?.requesters).toHaveLength(2);
+		expect(poster.post).toHaveBeenCalledTimes(1);
 	});
 
 	it("joins a soft match without asking (punctuation only)", async () => {
@@ -234,13 +258,29 @@ describe("food.add", () => {
 	});
 
 	it("adds as new when confirmed after a similar prompt", async () => {
-		const { act, wishlist } = setup();
+		const { act, wishlist, poster } = setup({ alertChannelId: IDS.admin });
 		wishlist.request("Club-Mate", { ref: actorRef(alice), name: "Alice" });
+		await act("food.add", { item: "club matee" }, bob);
+		expect(poster.post).not.toHaveBeenCalled();
 		const result = await act("food.add-new", { item: "club matee" }, bob);
 
 		if (!("reply" in result)) throw new Error("Expected reply");
 		expect(result.reply.embeds?.[0]?.description).toContain("Added **club matee**");
 		expect(wishlist.wishlist()).toHaveLength(2);
+		expect(poster.post).toHaveBeenCalledExactlyOnceWith(IDS.admin, {
+			kind: "message",
+			text: "**club matee** was added to the food wishlist.",
+		});
+	});
+
+	it("doesn't post if someone else added the item before confirmation", async () => {
+		const { act, wishlist, poster } = setup({ alertChannelId: IDS.admin });
+		wishlist.request("Club-Mate", { ref: actorRef(alice), name: "Alice" });
+
+		await act("food.add-new", { item: "club-mate" }, bob);
+
+		expect(wishlist.find("Club-Mate")?.requesters).toHaveLength(2);
+		expect(poster.post).not.toHaveBeenCalled();
 	});
 
 	it("doesn't duplicate when the same person requests twice", async () => {

@@ -51,7 +51,7 @@ const NOTIFICATION_NAMES: Record<NotificationKind, string> = {
 	bot: "bot status",
 	closingTime: "closing time",
 	parking: "parking activity",
-	foodAlert: "food out-of-stock alerts",
+	foodAlert: "food alerts",
 };
 
 /** One line for a notification channel on `/admin` → Announcements. */
