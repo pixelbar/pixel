@@ -9,6 +9,8 @@ Until 1.0.0, releases stay on 0.x: `Added` bumps minor, `Fixed`/`Changed` (and t
 
 ## [Unreleased]
 
+## [0.29.0] - 2026-12-17
+
 ### Added
 
 - **`/food`** posts new wishlist entries to the existing **Food alerts** channel set in `/admin` → Announcements. Joining an existing request sends no notification.
@@ -459,7 +461,8 @@ Phase 1 as shipped on `main` through 2026-10-09. Item dates are merge or commit 
 - Sentry traces, profiles, sessions and runtime metrics (2026-10-08, #69).
 - Infra overview with Azure and GitHub diagrams (2026-10-09, #75).
 
-[Unreleased]: https://github.com/pixelbar/pixel/compare/v0.28.1...HEAD
+[Unreleased]: https://github.com/pixelbar/pixel/compare/v0.29.0...HEAD
+[0.29.0]: https://github.com/pixelbar/pixel/compare/v0.28.1...v0.29.0
 [0.28.1]: https://github.com/pixelbar/pixel/compare/v0.28.0...v0.28.1
 [0.28.0]: https://github.com/pixelbar/pixel/compare/v0.27.1...v0.28.0
 [0.27.1]: https://github.com/pixelbar/pixel/compare/v0.27.0...v0.27.1
