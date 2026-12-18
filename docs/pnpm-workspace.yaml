@@ -2,3 +2,9 @@
 # dependencies, so nothing here reaches the bot image.
 allowBuilds:
   esbuild: true
+
+overrides:
+  # VitePress 1.x requests Vite 5. Its Vue plugin also supports Vite 6.
+  vitepress>vite: 6.4.6
+  # Mermaid 11 still requests KaTeX 0.16.
+  mermaid>katex: 0.18.2

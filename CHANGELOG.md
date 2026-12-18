@@ -9,6 +9,10 @@ Until 1.0.0, releases stay on 0.x: `Added` bumps minor, `Fixed`/`Changed` (and t
 
 ## [Unreleased]
 
+### Security
+
+- Update vulnerable dependencies in Pixel and the documentation site.
+
 ## [0.29.0] - 2026-12-17
 
 ### Added
