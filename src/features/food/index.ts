@@ -476,9 +476,9 @@ export function createFoodFeature(deps: FoodDeps): Feature {
 		}
 
 		controls.push([
-			button("Add new item", ACTIONS.addForm, {}, "success"),
+			button("Add wishlist item", ACTIONS.addForm, {}, "success"),
+			button("Report out of stock", ACTIONS.outOfStockPick, {}, "danger"),
 			button("Clear my items…", ACTIONS.clearMinePick),
-			button("Report out of stock", ACTIONS.outOfStockPick),
 		]);
 
 		if (admin) {

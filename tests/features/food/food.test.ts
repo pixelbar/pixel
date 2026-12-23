@@ -127,11 +127,17 @@ describe("/food", () => {
 		const reply = await run({}, alice);
 
 		expect(labels(reply)).toEqual([
-			"Add new item",
-			"Clear my items…",
+			"Add wishlist item",
 			"Report out of stock",
+			"Clear my items…",
 			"Refresh",
 		]);
+		const buttons = controlsOf(reply).filter(
+			(c): c is Extract<Control, { kind: "button" }> => c.kind === "button",
+		);
+		expect(buttons.find((b) => b.label === "Add wishlist item")?.style).toBe("success");
+		expect(buttons.find((b) => b.label === "Report out of stock")?.style).toBe("danger");
+		expect(buttons.find((b) => b.label === "Clear my items…")?.style).toBe("secondary");
 	});
 
 	it("shows a +1 select for items the member hasn't requested", async () => {
@@ -150,9 +156,9 @@ describe("/food", () => {
 		const reply = await run({}, admin);
 
 		expect(labels(reply)).toEqual([
-			"Add new item",
-			"Clear my items…",
+			"Add wishlist item",
 			"Report out of stock",
+			"Clear my items…",
 			"Admin tools…",
 			"Refresh",
 		]);

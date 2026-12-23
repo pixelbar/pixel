@@ -15,6 +15,7 @@ Until 1.0.0, releases stay on 0.x: `Added` bumps minor, `Fixed`/`Changed` (and t
 
 ### Changed
 
+- **`/food` home panel** renames **Add new item** to **Add wishlist item**, puts **Report out of stock** beside it in red (danger), and leaves **Clear my items…** grey after those two.
 - **Food alerts name who added or removed an item.** New wishlist entries, admin removals, admin out-of-stock clears, and emptying the wishlist or out-of-stock list now post the person's display name (no ping), matching the existing out-of-stock and member-clear wording. Joining an existing wishlist request (+1) still sends no notification. Emptying a list only goes ahead if it still matches the confirmation, so a second click while the alert is posting cannot wipe items added since.
 - **`/food` panel header** is titled **🛒 Food** instead of **🛒 Food Wishlist**, so it is distinct from the **Wishlist** list heading below (#253, Sentry PIXEL-2Q).
 
