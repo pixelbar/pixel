@@ -212,13 +212,13 @@ describe("food.add", () => {
 		expect(poster.post).not.toHaveBeenCalled();
 	});
 
-	it("posts new entries to the food alert channel with the item name escaped", async () => {
+	it("posts new entries to the food alert channel with the item name and who added it", async () => {
 		const { act, poster } = setup({ alertChannelId: IDS.admin });
 		await act("food.add", { item: "Dark *chocolate*" }, alice);
 
 		expect(poster.post).toHaveBeenCalledExactlyOnceWith(IDS.admin, {
 			kind: "message",
-			text: "**Dark \\*chocolate\\*** was added to the food wishlist.",
+			text: "**Dark \\*chocolate\\*** was added to the food wishlist by Alice.",
 		});
 	});
 
@@ -294,7 +294,7 @@ describe("food.add", () => {
 		expect(wishlist.wishlist()).toHaveLength(2);
 		expect(poster.post).toHaveBeenCalledExactlyOnceWith(IDS.admin, {
 			kind: "message",
-			text: "**club matee** was added to the food wishlist.",
+			text: "**club matee** was added to the food wishlist by Bob.",
 		});
 	});
 
@@ -568,6 +568,30 @@ describe("food.remove-admin", () => {
 		expect(wishlist.wishlist()).toHaveLength(0);
 	});
 
+	it("posts an alert when an admin removes an item", async () => {
+		const { act, wishlist, poster } = setup({ alertChannelId: "123456789" });
+		wishlist.request("Club-Mate", { ref: actorRef(alice), name: "Alice" });
+		await act("food.remove-admin", { item: "club-mate" }, admin);
+
+		expect(poster.post).toHaveBeenCalledExactlyOnceWith("123456789", {
+			kind: "message",
+			text: "**Club-Mate** was removed from the wishlist by Admin.",
+		});
+	});
+
+	it("keeps the removal if the channel post fails", async () => {
+		const { act, wishlist, poster } = setup({ alertChannelId: "123456789" });
+		wishlist.request("Club-Mate", { ref: actorRef(alice), name: "Alice" });
+		poster.post.mockRejectedValueOnce(new Error("Discord unavailable"));
+
+		const result = await act("food.remove-admin", { item: "club-mate" }, admin);
+
+		if (!("reply" in result)) throw new Error("Expected reply");
+		expect(main(result.reply)).toContain("Removed **Club-Mate**");
+		expect(main(result.reply)).toContain("couldn't post the channel notification");
+		expect(wishlist.wishlist()).toHaveLength(0);
+	});
+
 	it("fails when non-admin tries to use it", async () => {
 		const { act, wishlist } = setup();
 		wishlist.request("Club-Mate", { ref: actorRef(bob), name: "Bob" });
@@ -672,6 +696,21 @@ describe("food.clear-stock", () => {
 		if (!("reply" in result)) throw new Error("Expected reply");
 		expect(result.reply.embeds?.[0]?.description).toContain("Cleared **Club-Mate**");
 		expect(wishlist.outOfStock()).toHaveLength(0);
+	});
+
+	it("posts an alert when an admin clears an out-of-stock item", async () => {
+		const { act, wishlist, poster } = setup({ alertChannelId: "123456789" });
+		wishlist.reportOutOfStock(
+			"Club-Mate",
+			{ ref: "discord:100000000000000001", name: "Alice" },
+			NOW,
+		);
+		await act("food.clear-stock", { item: "club-mate" }, admin);
+
+		expect(poster.post).toHaveBeenCalledExactlyOnceWith("123456789", {
+			kind: "message",
+			text: "**Club-Mate** was cleared from out of stock by Admin.",
+		});
 	});
 
 	it("fails when non-admin tries to use it", async () => {
@@ -1009,6 +1048,17 @@ describe("pick panels and edge cases", () => {
 			expect(wishlist.wishlist()).toHaveLength(0);
 		});
 
+		it("posts an alert when an admin empties the wishlist", async () => {
+			const { act, wishlist, poster } = setup({ alertChannelId: "123456789" });
+			wishlist.request("Club-Mate", { ref: actorRef(alice), name: "Alice" });
+			await act("food.empty-wishlist", {}, admin);
+
+			expect(poster.post).toHaveBeenCalledExactlyOnceWith("123456789", {
+				kind: "message",
+				text: "The wishlist was emptied by Admin.",
+			});
+		});
+
 		it("empty wishlist refuses non-admins", async () => {
 			const { act } = setup();
 			await expect(async () => await act("food.empty-wishlist", {}, alice)).rejects.toThrow(
@@ -1029,6 +1079,17 @@ describe("pick panels and edge cases", () => {
 			if (!("reply" in result)) throw new Error("Expected reply");
 			expect(main(result.reply)).toContain("Emptied the out-of-stock list");
 			expect(wishlist.outOfStock()).toHaveLength(0);
+		});
+
+		it("posts an alert when an admin empties the out-of-stock list", async () => {
+			const { act, wishlist, poster } = setup({ alertChannelId: "123456789" });
+			wishlist.reportOutOfStock("Club-Mate", { ref: actorRef(alice), name: "Alice" }, NOW);
+			await act("food.empty-out-of-stock", {}, admin);
+
+			expect(poster.post).toHaveBeenCalledExactlyOnceWith("123456789", {
+				kind: "message",
+				text: "The out-of-stock list was emptied by Admin.",
+			});
 		});
 
 		it("empty out-of-stock refuses non-admins", async () => {

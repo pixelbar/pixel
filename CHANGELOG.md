@@ -15,6 +15,7 @@ Until 1.0.0, releases stay on 0.x: `Added` bumps minor, `Fixed`/`Changed` (and t
 
 ### Changed
 
+- **Food alerts name who added or removed an item.** New wishlist entries, admin removals, admin out-of-stock clears, and emptying the wishlist or out-of-stock list now post the person's display name (no ping), matching the existing out-of-stock and member-clear wording. Joining an existing wishlist request (+1) still sends no notification.
 - **`/food` panel header** is titled **🛒 Food** instead of **🛒 Food Wishlist**, so it is distinct from the **Wishlist** list heading below (#253, Sentry PIXEL-2Q).
 
 ### Security

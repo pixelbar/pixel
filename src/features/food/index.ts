@@ -95,7 +95,7 @@ const MAX_EMBEDS = 10;
 export type FoodDeps = {
 	wishlist: FoodWishlistStore;
 	poster?: Pick<ChannelPosts, "post">;
-	/** Optional channel ID for wishlist additions, out-of-stock reports and member clears. Read fresh each alert. */
+	/** Optional channel ID for wishlist adds/removes, out-of-stock reports and empties. Read fresh each alert. */
 	alertChannelId?: () => string | undefined;
 	logger: Logger;
 	now?: () => Date;
@@ -568,13 +568,14 @@ export function createFoodFeature(deps: FoodDeps): Feature {
 			"added an item to the food wishlist",
 		);
 		const name = escapeMarkdown(item.name);
+		const who = escapeMarkdown(principal.displayName);
 		const notices = [`✅ Added **${name}** to the wishlist.`];
 		const alertChannelId = deps.alertChannelId?.();
 		if (deps.poster && alertChannelId) {
 			try {
 				await deps.poster.post(alertChannelId, {
 					kind: "message",
-					text: `**${name}** was added to the food wishlist.`,
+					text: `**${name}** was added to the food wishlist by ${who}.`,
 				});
 			} catch {
 				logger.warn(
@@ -1511,11 +1512,30 @@ export function createFoodFeature(deps: FoodDeps): Feature {
 				"removed an item from the food wishlist (admin)",
 			);
 
-			return {
-				reply: await onPanel(ctx.principal, () => [
-					`✅ Removed **${escapeMarkdown(existing.name)}** from the wishlist.`,
-				]),
-			};
+			const name = escapeMarkdown(existing.name);
+			const who = escapeMarkdown(ctx.principal.displayName);
+			const notices = [`✅ Removed **${name}** from the wishlist.`];
+			const alertChannelId = deps.alertChannelId?.();
+			if (deps.poster && alertChannelId) {
+				try {
+					await deps.poster.post(alertChannelId, {
+						kind: "message",
+						text: `**${name}** was removed from the wishlist by ${who}.`,
+					});
+				} catch {
+					ctx.logger.warn(
+						{
+							event: "food.remove_alert_failed",
+							channelId: alertChannelId,
+							...actorLogFields(ctx.principal),
+						},
+						"could not post a food remove notification",
+					);
+					notices.push("Pixel couldn't post the channel notification.");
+				}
+			}
+
+			return { reply: await onPanel(ctx.principal, () => notices) };
 		}),
 
 		action(ACTIONS.outOfStockPick, [pageArg], (ctx) => ({
@@ -1614,11 +1634,30 @@ export function createFoodFeature(deps: FoodDeps): Feature {
 				"cleared an item from out of stock (admin)",
 			);
 
-			return {
-				reply: await onPanel(ctx.principal, () => [
-					`✅ Cleared **${escapeMarkdown(existing.name)}** from the out-of-stock list.`,
-				]),
-			};
+			const name = escapeMarkdown(existing.name);
+			const who = escapeMarkdown(ctx.principal.displayName);
+			const notices = [`✅ Cleared **${name}** from the out-of-stock list.`];
+			const alertChannelId = deps.alertChannelId?.();
+			if (deps.poster && alertChannelId) {
+				try {
+					await deps.poster.post(alertChannelId, {
+						kind: "message",
+						text: `**${name}** was cleared from out of stock by ${who}.`,
+					});
+				} catch {
+					ctx.logger.warn(
+						{
+							event: "food.clear_alert_failed",
+							channelId: alertChannelId,
+							...actorLogFields(ctx.principal),
+						},
+						"could not post a food clear notification",
+					);
+					notices.push("Pixel couldn't post the channel notification.");
+				}
+			}
+
+			return { reply: await onPanel(ctx.principal, () => notices) };
 		}),
 
 		action(ACTIONS.emptyWishlistConfirm, [], (ctx) => ({
@@ -1647,11 +1686,29 @@ export function createFoodFeature(deps: FoodDeps): Feature {
 				"emptied the wishlist (admin)",
 			);
 
-			return {
-				reply: await onPanel(ctx.principal, () => [
-					`✅ Emptied the wishlist (removed ${count} item${count === 1 ? "" : "s"}).`,
-				]),
-			};
+			const who = escapeMarkdown(ctx.principal.displayName);
+			const notices = [`✅ Emptied the wishlist (removed ${count} item${count === 1 ? "" : "s"}).`];
+			const alertChannelId = deps.alertChannelId?.();
+			if (deps.poster && alertChannelId) {
+				try {
+					await deps.poster.post(alertChannelId, {
+						kind: "message",
+						text: `The wishlist was emptied by ${who}.`,
+					});
+				} catch {
+					ctx.logger.warn(
+						{
+							event: "food.empty_alert_failed",
+							channelId: alertChannelId,
+							...actorLogFields(ctx.principal),
+						},
+						"could not post a food empty notification",
+					);
+					notices.push("Pixel couldn't post the channel notification.");
+				}
+			}
+
+			return { reply: await onPanel(ctx.principal, () => notices) };
 		}),
 
 		action(ACTIONS.emptyOutOfStockConfirm, [], (ctx) => ({
@@ -1682,11 +1739,31 @@ export function createFoodFeature(deps: FoodDeps): Feature {
 				"emptied the out-of-stock list (admin)",
 			);
 
-			return {
-				reply: await onPanel(ctx.principal, () => [
-					`✅ Emptied the out-of-stock list (removed ${count} item${count === 1 ? "" : "s"}).`,
-				]),
-			};
+			const who = escapeMarkdown(ctx.principal.displayName);
+			const notices = [
+				`✅ Emptied the out-of-stock list (removed ${count} item${count === 1 ? "" : "s"}).`,
+			];
+			const alertChannelId = deps.alertChannelId?.();
+			if (deps.poster && alertChannelId) {
+				try {
+					await deps.poster.post(alertChannelId, {
+						kind: "message",
+						text: `The out-of-stock list was emptied by ${who}.`,
+					});
+				} catch {
+					ctx.logger.warn(
+						{
+							event: "food.empty_alert_failed",
+							channelId: alertChannelId,
+							...actorLogFields(ctx.principal),
+						},
+						"could not post a food empty notification",
+					);
+					notices.push("Pixel couldn't post the channel notification.");
+				}
+			}
+
+			return { reply: await onPanel(ctx.principal, () => notices) };
 		}),
 
 		action(ACTIONS.commentsPick, [pageArg], (ctx) => ({
