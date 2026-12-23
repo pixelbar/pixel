@@ -14,7 +14,8 @@ West Europe, subscription in bootstrap / env variables. Live **`pixel-dev`** is 
 | Dev RG | `pixel-dev` | Pixel Dev bot |
 | Prod RG | `pixel-prod` | Production bot (`infra/envs/prod`) |
 | State | `pixelbartfstate` (GRS, shared keys **off**, Azure AD) | Containers `bootstrap`, `dev`, `prod` |
-| GitHub OIDC | UAMI `pixel-github-dev` / `pixel-github-prod` | `terraform.yml` **plans** each env (prod with `-refresh=false`, because GitHub can't read prod's Key Vault secrets). CD does **not** apply Terraform. The Release workflow rolls `pixel-prod` after Environment `prod` approval, then registers slash commands. The Deploy dev workflow rolls `pixel-dev` and registers dev commands. Each identity may read its env's `discord-token` secret only (ADR 0014, ADR 0018) |
+| Deployment OIDC | `dev` / `prod` | Deploy dev and Release roll the image and register commands (ADR 0018, ADR 0014) |
+| Terraform OIDC | `dev-plan` / `prod-plan` | Separate managed identities for approved configuration checks on protected `main` |
 | App identity | UAMI `pixel-dev-app` / `pixel-prod-app` | Key Vault Secrets User |
 | Key Vault | `pixel-dev-kv` / `pixel-prod-kv` | Secret **values** are not in Terraform state. App references URIs. Never copy Dev into prod |
 | Files | `pixeldevdata` / `pixelproddata` share `pixel` | Writable persist: `members.yaml`, HA files, `data/` |
@@ -25,6 +26,23 @@ West Europe, subscription in bootstrap / env variables. Live **`pixel-dev`** is 
 | Image | `ghcr.io/pixelbar/pixel:<sha>` (public) | No `.env`, no access YAML. Azure `dev` is rolled by `just deploy dev` or the Deploy dev workflow; `prod` by the Release workflow after approval |
 
 **CD:** `just deploy dev` on a laptop builds linux/amd64, pushes GHCR, `az containerapp update` on `pixel-dev` with min=max=1, then `just register dev`. The Deploy dev workflow does the same from a pushed branch or same-repo PR when a maintainer runs it ([ADR 0018](adr/0018-deploy-dev-workflow.md)). Merges to `main` publish GHCR (`:<sha>` and `:main`) and Sentry source maps. They do **not** roll `pixel-prod`. A Release rebuilds from the bumped commit (`:vX.Y.Z`), publishes the docs site, then Environment `prod` approval rolls `pixel-prod` to **that digest** (no Terraform apply). Production slash commands: the Release's `register-prod` job, after a second approval (fallback `just register prod`).
+
+## Terraform permissions
+
+Target permissions after the [maintainer migration](runbook.md#terraform-plan-migration). Each environment has its own identity, federated only to the matching immutable GitHub environment subject. The environment name in the subject does **not** prove which branch or workflow ran. Enforce [deployment branch and reviewer rules](https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments) in GitHub as well.
+
+| Job | GitHub gate | Azure resource scope | Terraform state | Registration |
+| --- | --- | --- | --- | --- |
+| Filter and validation, including forks | Read contents and PR files, no environment or OIDC | None | None | None |
+| Dev configuration check | Protected `main`, approval on `dev-plan` | Reader on dev resource group | Blob Data Contributor on dev container | None |
+| Prod configuration check | Protected `main`, approval on `prod-plan` | Reader on prod resource group | Blob Data Contributor on prod container | None |
+| Deploy dev | Manual, reviewed `dev` | Contributor on dev resource group | None | Secrets User on dev Discord token only |
+| Release deployment | Manual on `main`, reviewed `prod` | Contributor on prod resource group | None | Secrets User on prod Discord token only |
+| Terraform apply | Maintainer on a trusted machine | Operator rights for the stack | Matching backend | Separate from CI |
+
+The plan reads the target resource group's location and the current client context. Providers must already be registered. No Key Vault data role, deployment role or access to the other environment or bootstrap state is needed. The [AzureRM backend](https://developer.hashicorp.com/terraform/language/backend/azurerm) uses Entra ID and takes a blob lease. **Storage Blob Data Contributor** on that one container allows locking and also permits changing or deleting state. Treat the identity as sensitive even with refresh off. State includes the Files key. GitHub gets only a success or failure signal.
+
+**Pre-migration check (2026-12-23).** A read-only review of GitHub settings and Azure assignments confirmed that the existing federated subjects and effective identity variables matched. Branch and environment rules and state assignments still need the migration above. A locked dev plan succeeded locally with example inputs and refresh off. Verify GitHub OIDC separately after migration.
 
 ## Diagrams
 
@@ -38,17 +56,17 @@ flowchart LR
     CI["CI: check and/or image smoke<br/>when those paths change"]
     CD["CD on main: GHCR when image paths<br/>change; Sentry maps"]
     REL["Release: bump, GHCR :vX.Y.Z,<br/>Pages, approved pixel-prod,<br/>register prod commands"]
-    TFW["terraform.yml: plan envs/dev + prod"]
+    TFW["Terraform: backend-free validation"]
+    PLAN["Approved main checks<br/>dev-plan and prod-plan"]
     DEPDEV["Deploy dev (manual): check, GHCR :sha + :dev,<br/>roll pixel-dev, register dev commands"]
-    ENVDEV["Environment dev<br/>ARM_* for OIDC plan + deploy"]
+    ENVDEV["Environment dev<br/>ARM_* for deployment"]
     ENVPROD["Environment prod<br/>reviewers + ARM_*"]
     SRC --> CI
     SRC --> CD --> GHCR
     SRC --> REL
     REL --> GHCR
     SRC --> TFW
-    TFW --> ENVDEV
-    TFW --> ENVPROD
+    TFW -->|protected main only| PLAN
     REL --> ENVPROD
     SRC --> DEPDEV
     DEPDEV --> GHCR
@@ -58,6 +76,7 @@ flowchart LR
   subgraph azure["Azure West Europe"]
     subgraph boot["RG pixel-bootstrap"]
       STATE["Storage pixelbartfstate<br/>AD auth, keys off"]
+      GP["Separate plan UAMI per stack"]
       GID["UAMI pixel-github-dev"]
       GIP["UAMI pixel-github-prod"]
     end
@@ -76,10 +95,12 @@ flowchart LR
       FILESP["Azure Files pixelproddata / pixel"]
       APPP["Container App pixel-prod<br/>1 replica"]
     end
-    ENVDEV -.->|OIDC plan + Deploy dev roll| GID
-    ENVPROD -.->|OIDC plan + Release image roll| GIP
-    GID --> STATE
-    GIP --> STATE
+    ENVDEV -.->|Deploy dev OIDC| GID
+    ENVPROD -.->|Release OIDC| GIP
+    PLAN -.->|OIDC| GP
+    GP -->|Lease matching container| STATE
+    GP -.->|Dev planner reads dev| dev
+    GP -.->|Prod planner reads prod| prod
     GID -.->|Contributor; Deploy dev image roll| dev
     GIP -.->|Contributor; Release image roll only| prod
     UAMI --> KV

@@ -34,6 +34,6 @@ output "github_client_ids" {
 }
 
 output "github_principal_ids" {
-  value       = { for name, id in azurerm_user_assigned_identity.github : name => id.principal_id }
-  description = "Per-environment principal IDs. Set prod's as github_register_principal_id in infra/envs/prod so the Release workflow can register slash commands (ADR 0014)."
+  value       = { for name in local.environments : name => azurerm_user_assigned_identity.github[name].principal_id }
+  description = "Deployment principal IDs only. Use the matching github_register_principal_id for slash command registration."
 }
