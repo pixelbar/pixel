@@ -331,7 +331,7 @@ The channels where Pixel announces that the space opened or closed, and where it
 
 ### Doors {#admin-doors}
 
-Door control starts **off** after every restart. **Switch door control on** enables Home Assistant doors, OpenR doors and the parking gate together. **Switch door control off…** asks for confirmation. **Switch it off** blocks new requests and cancels any that Pixel hasn't sent yet. Requests already sent may still take effect. Check the physical doors and gate.
+Pixel remembers the setting across clean restarts. On first setup or after a crash, door control starts **off**. **Switch door control on** enables Home Assistant doors, OpenR doors and the parking gate together. **Switch door control off…** asks for confirmation. **Switch it off** blocks new requests and cancels any that Pixel hasn't sent yet. Requests already sent may still take effect. Check the physical doors and gate.
 
 ### Doorbell {#admin-doorbell}
 

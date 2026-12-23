@@ -51,9 +51,7 @@ export function createDoorsSubgroup(deps: {
 					"⚠️ I couldn't save the switch. Door control remains off. Check the logs and storage before enabling it.",
 				);
 			}
-			lines.push(
-				enabled ? "Pixel starts with door control off after every restart." : STOP_WARNING,
-			);
+			lines.push(enabled ? "Door control will stay on across clean restarts." : STOP_WARNING);
 			return { text: lines.join("\n"), private: true };
 		},
 	});

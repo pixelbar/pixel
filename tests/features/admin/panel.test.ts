@@ -616,7 +616,7 @@ describe("doors and OpenR", () => {
 		const initial = await section(t, "doors");
 		expect(t.switches.isOn("door")).toBe(false);
 		const doors = replyOf(await t.click(initial, "Switch door control on"));
-		expect(doors.text).toContain("after every restart");
+		expect(doors.text).toContain("across clean restarts");
 		const ask = replyOf(await t.click(doors, "Switch door control off…"));
 		expect(labels(ask)).toEqual(["Switch it off", "Cancel"]);
 		expect(t.switches.isOn("door")).toBe(true);

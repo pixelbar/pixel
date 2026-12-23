@@ -85,6 +85,8 @@ export type Core = {
 };
 
 export type BuildCoreOptions = {
+	/** Only the bot may consume a clean shutdown record. Registry tools share this factory. */
+	resumeDoorControl?: boolean;
 	startedAt?: Date;
 	/** Overrides HTTP for services (tests). */
 	fetch?: typeof globalThis.fetch;
@@ -136,11 +138,12 @@ export function buildCore(
 	const homeDevices = config.homeAssistant
 		? HomeDeviceStore.open({ dir: config.homeAssistantDir, kinds: HOME_KINDS })
 		: HomeDeviceStore.empty();
-	// Doors require explicit activation on every boot, even with a saved OpenR session.
+	// A restored OpenR login is independent of permission to control doors.
 	const switches = new KindSwitch({
 		file: join(config.dataDir, "home-switches.state"),
 		logger,
 		switchable: ["door"],
+		resume: options.resumeDoorControl ?? false,
 	});
 
 	const spaceStatus = new SpaceApiStatus({

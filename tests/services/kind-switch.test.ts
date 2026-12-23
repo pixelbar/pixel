@@ -50,7 +50,7 @@ describe("KindSwitch", () => {
 		expect(warn).not.toHaveBeenCalled();
 	});
 
-	it("records changes but never restores an enable, even from a valid file", () => {
+	it("records who changed the switch and ignores enabled state after an unclean exit", () => {
 		make().set("door", false, "discord:1");
 		expect(make().isOn("door")).toBe(false);
 		const text = readFileSync(file, "utf8");
@@ -60,6 +60,72 @@ describe("KindSwitch", () => {
 		expect(make().isOn("door")).toBe(false);
 	});
 
+	it("restores a saved enable across repeated clean restarts, then remembers a stop", () => {
+		const first = make();
+		first.set("door", true, "discord:1");
+		const signal = first.signal("door");
+		first.shutdown();
+		expect(signal.aborted).toBe(true);
+		const second = make();
+		expect(second.isOn("door")).toBe(true);
+		expect(second.signal("door").aborted).toBe(false);
+		second.shutdown();
+		const third = make();
+		expect(third.isOn("door")).toBe(true);
+		third.set("door", false, "discord:1");
+		third.shutdown();
+		expect(make().isOn("door")).toBe(false);
+	});
+
+	it("consumes the clean shutdown record before serving requests, even if the next run crashes", () => {
+		const first = make();
+		first.set("door", true, "discord:1");
+		first.shutdown();
+		expect(make().isOn("door")).toBe(true);
+		const restarted = make();
+		expect(restarted.isOn("door")).toBe(false);
+		restarted.shutdown();
+		expect(make().isOn("door")).toBe(false);
+	});
+
+	it("rejects a mismatched record and consumes it even when the main file is missing", () => {
+		const switches = make();
+		switches.set("door", true, "discord:1");
+		switches.shutdown();
+		const saved = readFileSync(file, "utf8");
+		writeFileSync(file, "off: []\n");
+		expect(make().isOn("door")).toBe(false);
+		writeFileSync(`${file}.resume`, saved);
+		rmSync(file);
+		expect(make().isOn("door")).toBe(false);
+		writeFileSync(file, saved);
+		expect(make().isOn("door")).toBe(false);
+	});
+
+	it("fails closed and logs a failed shutdown write", () => {
+		const { logger, error } = logs();
+		const switches = make(logger);
+		switches.set("door", true, "discord:1");
+		mkdirSync(`${file}.resume.tmp`);
+		switches.shutdown();
+		expect(error).toHaveBeenCalledWith(
+			expect.objectContaining({ event: "home.kind_switch_resume_failed" }),
+			expect.any(String),
+		);
+		expect(make().isOn("door")).toBe(false);
+	});
+
+	it("leaves doors off if the clean shutdown record can't be read", () => {
+		const { logger, error } = logs();
+		make().set("door", true, "discord:1");
+		mkdirSync(`${file}.resume`);
+		expect(make(logger).isOn("door")).toBe(false);
+		expect(error).toHaveBeenCalledWith(
+			expect.objectContaining({ event: "home.kind_switch_unreadable", why: "resume" }),
+			expect.any(String),
+		);
+	});
+
 	it.each([
 		["invalid YAML", "off: [door\n"],
 		["the wrong shape", "off: door\n"],
@@ -67,6 +133,7 @@ describe("KindSwitch", () => {
 	])("switches the switchable kinds off when the file has %s, and says so", (_label, text) => {
 		mkdirSync(join(dir, "data"), { recursive: true });
 		writeFileSync(file, text);
+		writeFileSync(`${file}.resume`, text);
 		const { logger, error } = logs();
 		const switches = make(logger);
 		expect(switches.isOn("door")).toBe(false);
@@ -78,8 +145,9 @@ describe("KindSwitch", () => {
 		// An admin switching it on rewrites the file, so it's fixed from then on.
 		expect(switches.set("door", true, "discord:1").saved).toBe(true);
 		expect(switches.isOn("door")).toBe(true);
+		switches.shutdown();
 		error.mockClear();
-		expect(make(logger).isOn("door")).toBe(false);
+		expect(make(logger).isOn("door")).toBe(true);
 		expect(error).not.toHaveBeenCalled();
 	});
 
@@ -103,8 +171,11 @@ describe("KindSwitch", () => {
 	});
 
 	it("stops immediately even if the old enabled file survives a failed save and restart", () => {
+		const first = make();
+		expect(first.set("door", true, "discord:1").saved).toBe(true);
+		first.shutdown();
 		const switches = make();
-		expect(switches.set("door", true, "discord:1").saved).toBe(true);
+		expect(switches.isOn("door")).toBe(true);
 		const enabled = readFileSync(file, "utf8");
 		expect(enabled).toContain("off: []");
 		const signal = switches.signal("door");
@@ -113,6 +184,7 @@ describe("KindSwitch", () => {
 		expect(signal.aborted).toBe(true);
 		expect(switches.isOn("door")).toBe(false);
 		expect(readFileSync(file, "utf8")).toBe(enabled);
+		switches.shutdown();
 		const restarted = make();
 		expect(restarted.isOn("door")).toBe(false);
 		expect(restarted.set("door", true, "discord:1")).toEqual({ changed: false, saved: false });

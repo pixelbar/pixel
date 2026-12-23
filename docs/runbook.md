@@ -194,15 +194,19 @@ Pixel talks to Home Assistant (HA) with a long-lived token from a **non-admin** 
 
 ### Door control after deployment or restart
 
-**Every start leaves door control off**, including the first start, an upgrade from an older release, a crash recovery and a restore. This applies to Home Assistant locks, OpenR doors and the parking gate together. An OpenR session can still be logged in. Read-only status checks and parking bookings still work.
+**A clean restart keeps the current setting.** If the old process completes shutdown before the new one starts, enabled doors come back automatically. A stop stays in effect. The switch covers Home Assistant locks, OpenR doors and the parking gate together. Read-only status checks and parking bookings still work while control is off.
 
-1. For an existing installation, arrange for an admin to be available at rollout. Stop door control on the old instance and make sure it has shut down before arming the new one. There is no file migration. Older releases can start enabled, so keep physical access disconnected if you roll back during an incident.
+**First installation or upgrade from an older release**
+
+1. Arrange for an admin to be available for the first rollout. Stop door control on the old instance and wait for it to shut down. Older releases have no clean shutdown record, so this upgrade needs a one-time activation. Older versions can start enabled, so keep physical access disconnected if you roll back during an incident.
 2. Check the environment, device and door lists, access grants and any outstanding incident. Open `/admin` → **Doors** and verify **off**. Leave it off if you're unsure.
-3. When safe, choose **Switch door control on**. Check that the panel shows **on**. Pixel must successfully save the change in `PIXEL_DATA_DIR/home-switches.state` before it enables control. This activates all configured door providers until the next stop or restart.
+3. When safe, choose **Switch door control on**. Check that the panel shows **on**. Pixel must successfully save the change in `PIXEL_DATA_DIR/home-switches.state` before it enables control. There is no need to repeat this after a normal restart.
+
+**If control unexpectedly starts off**, check for a crash, forced kill, overlapping revisions or a failed write. A saved enable alone cannot prove there was no later stop. At clean shutdown, Pixel writes `home-switches.state.resume` beside the settings file only if control is still enabled. The next bot consumes it once and requires an exact match. If either file is missing, invalid or mismatched, control stays off. Check the cause before using **Switch door control on**. Never copy or restore the `.resume` file from a backup. After restoring a share, remove that file before starting Pixel.
 
 **To stop**, choose `/admin` → **Doors** → **Switch door control off…** and confirm **Switch it off**. As soon as Pixel processes the confirmation, it blocks new actions and cancels unsent ones, including those waiting for a state read or session refresh. Switching back on cannot resume them. **Requests already sent may still take effect.** Check the physical doors and gate. The switch itself never locks a door.
 
-**If storage fails**, check `home.kind_switch_unreadable` and `home.kind_switch_save_failed`, the data directory mount, free space and write permissions. A missing, invalid or stale file cannot turn control on. A failed stop write still stops control in memory, even if the file records an older enable. A failed enable leaves control off. Fix storage, then use the panel to enable when safe. The next successful change replaces the file. Check `home.kind_switched` for the admin, requested state (`requestedOn`), actual state (`on`) and whether the write succeeded (`saved`).
+**If storage fails**, check the data directory mount, free space and write permissions. Look for `home.kind_switch_unreadable`, `home.kind_switch_save_failed`, `home.kind_switch_resume_failed` or `home.kind_switch_resume_skipped` in the logs. A missing, invalid or stale file cannot turn control on. A failed stop write still stops control in memory, even if the file records an older enable. A failed enable leaves control off. Fix storage, then use the panel to enable when safe. The next successful change replaces the file. Check `home.kind_switched` for the admin, requested state (`requestedOn`), actual state (`on`) and whether the write succeeded (`saved`).
 
 **To stop all Home Assistant actions**, revoke Pixel's token in Home Assistant (profile of the Pixel user → Security → Long-lived access tokens → delete). Pixel's next call is refused and the connection turns off. It takes effect at once and doesn't depend on Pixel being healthy. To bring it back, make a new token and put it in `HOME_ASSISTANT_TOKEN` (see [Secrets](#secrets)).
 
@@ -361,7 +365,7 @@ Pixel opens the building's doors (`/openr open door:`) and the parking gate (`/p
 4. Restart Pixel, and run `just register dev` (or `prod`) so Discord shows `/openr`.
 5. Log in: `/admin` → OpenR → **Log in**. OpenR emails a code to Pixel's account; pass it on with `/admin` → OpenR → **Enter the code…** within 10 minutes. `/admin` → OpenR should say logged in.
 6. Grant the capability to the members who may open doors: `/admin` → People → **Grant capabilities…**. Being an admin is not enough. The gate needs `parking` and a booking.
-7. Follow [Door control after deployment or restart](#door-control-after-deployment-or-restart) to enable the shared switch. Logging in alone leaves the switch unchanged.
+7. Check the [shared door switch](#door-control-after-deployment-or-restart) and enable it if needed. Logging in alone leaves the switch unchanged.
 
 | I want to… | Do this |
 | --- | --- |
@@ -811,6 +815,8 @@ Pixel has no database. Message content and command arguments are never logged, e
 7. Tell them what was removed and what was not (for example Discord's own data), and when the remainder will age out.
 
 ## Disaster recovery
+
+**Before starting Pixel from a restored share**, remove `data/home-switches.state.resume` if present and follow [door control recovery](#door-control-after-deployment-or-restart). An old shutdown record could predate an emergency stop.
 
 **What to back up:** `config/admins.yaml`, `config/members.yaml` (it changes at runtime, so it needs regular snapshots; `members.yaml.bak` is only the previous copy), `config/home-assistant/devices.yaml`, and the values of the secrets. `data/schedules.yaml` (the scheduled posts), `data/attendance.yaml` (the votes on open attendance polls) and `data/parking-spots.yaml` (the parking spots and settings). Not needed: the rest of `data/` (state and logs, safe to delete; don't back up `openr-session.json`, which is a door credential: after a restore an admin logs in to OpenR again), a leftover `inventory.yaml`, `dist/` and `node_modules/`. The code is in git, and `content/` (the `/info` topics) is in the image.
 
