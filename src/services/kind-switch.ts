@@ -9,17 +9,14 @@ import type { Logger } from "../core/logger.ts";
  * control of, say, every door off at once with `/admin` → Doors → **Switch door control off…**, without a deploy
  * or an edit to the devices file. Reading a device is unaffected.
  *
- * Everything starts switched on. What's switched off is remembered in a small file
- * (`data/home-switches.state`) so it survives a restart. If that file exists but
- * can't be read, every kind that has ever been switchable is treated as off (fail
- * closed) until an admin switches it on again, which rewrites the file.
+ * Every switchable kind starts off on every boot. The file records the last
+ * change, but even a valid "on" may predate a stop that couldn't be saved.
+ * Only an explicit, successfully saved enable can arm this process.
  */
-
-export type SwitchChange = { kind: string; on: boolean; by: string; at: Date };
 
 export type KindSwitchSet = {
 	changed: boolean;
-	/** False when the change couldn't be saved: it holds until a restart. */
+	/** False means the write failed and control is off. */
 	saved: boolean;
 };
 
@@ -35,19 +32,32 @@ const HEADER =
 export class KindSwitch {
 	readonly #file: string | undefined;
 	readonly #logger: Logger;
-	/** Kinds treated as off when the file is unreadable. */
+	/** Kinds requiring explicit activation on every boot. */
 	readonly #switchable: readonly string[];
-	readonly #off = new Set<string>();
+	readonly #off: Set<string>;
+	readonly #generations = new Map<string, AbortController>();
 
 	constructor(options: { file?: string; logger: Logger; switchable: readonly string[] }) {
 		this.#file = options.file;
 		this.#logger = options.logger.child({ component: "kind-switch" });
 		this.#switchable = options.switchable;
+		this.#off = new Set(this.#switchable);
 		this.#load();
 	}
 
 	isOn(kind: string): boolean {
 		return !this.#off.has(kind);
+	}
+
+	/** Capture before preparing an action. A stop permanently invalidates this generation. */
+	signal(kind: string): AbortSignal {
+		if (!this.isOn(kind)) return AbortSignal.abort();
+		let generation = this.#generations.get(kind);
+		if (!generation) {
+			generation = new AbortController();
+			this.#generations.set(kind, generation);
+		}
+		return generation.signal;
 	}
 
 	/**
@@ -56,11 +66,25 @@ export class KindSwitch {
 	 * since only it knows who the person is.
 	 */
 	set(kind: string, on: boolean, by: string): KindSwitchSet {
-		const changed = this.isOn(kind) !== on;
-		if (on) this.#off.delete(kind);
-		else this.#off.add(kind);
-		const saved = this.#save(by);
-		return { changed, saved };
+		const wasOn = this.isOn(kind);
+		if (!on) {
+			this.#stop(kind);
+			return { changed: wasOn, saved: this.#save(this.#off, by) };
+		}
+
+		// Prepare the file without exposing an enabled state until the rename succeeds.
+		const next = new Set(this.#off);
+		next.delete(kind);
+		const saved = this.#save(next, by);
+		if (saved) this.#off.delete(kind);
+		else this.#stop(kind);
+		return { changed: wasOn !== this.isOn(kind), saved };
+	}
+
+	#stop(kind: string): void {
+		this.#off.add(kind);
+		this.#generations.get(kind)?.abort();
+		this.#generations.delete(kind);
 	}
 
 	#load(): void {
@@ -69,46 +93,45 @@ export class KindSwitch {
 		try {
 			source = readFileSync(this.#file, "utf8");
 		} catch (error) {
-			if ((error as NodeJS.ErrnoException).code !== "ENOENT") this.#failClosed("unreadable");
+			if ((error as NodeJS.ErrnoException).code !== "ENOENT") this.#logUnreadable("unreadable");
 			return;
 		}
 		try {
 			const result = fileSchema.safeParse(parse(source));
 			if (!result.success) {
-				this.#failClosed("invalid");
+				this.#logUnreadable("invalid");
 				return;
 			}
 			for (const kind of result.data.off) this.#off.add(kind);
 		} catch {
-			this.#failClosed("invalid");
+			this.#logUnreadable("invalid");
 		}
 	}
 
-	#failClosed(why: string): void {
-		for (const kind of this.#switchable) this.#off.add(kind);
+	#logUnreadable(why: string): void {
 		this.#logger.error(
 			{ event: "home.kind_switch_unreadable", why, off: this.#switchable },
 			"couldn't read the switch file, so those kinds are switched off until an admin switches them on",
 		);
 	}
 
-	#save(by: string): boolean {
-		if (!this.#file) return true;
+	#save(off: ReadonlySet<string>, by: string): boolean {
+		if (!this.#file) return false;
 		try {
 			mkdirSync(dirname(this.#file), { recursive: true });
 			const temp = `${this.#file}.tmp`;
 			const body = stringify({
-				off: [...this.#off].sort(),
+				off: [...off].sort(),
 				changedAt: new Date().toISOString(),
 				changedBy: by,
 			});
-			writeFileSync(temp, HEADER + body);
+			writeFileSync(temp, HEADER + body, { flush: true });
 			renameSync(temp, this.#file);
 			return true;
 		} catch (error) {
 			this.#logger.error(
 				{ event: "home.kind_switch_save_failed", err: error },
-				"couldn't save the switch: it holds until Pixel restarts",
+				"couldn't save the switch, leaving control off",
 			);
 			return false;
 		}

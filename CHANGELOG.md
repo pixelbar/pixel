@@ -22,6 +22,8 @@ Until 1.0.0, releases stay on 0.x: `Added` bumps minor, `Fixed`/`Changed` (and t
 
 ### Fixed
 
+- **Door control** starts off after every restart or upgrade. An admin must use `/admin` → Doors → **Switch door control on** and Pixel must save the change. Switching off cancels unsent Home Assistant, OpenR and parking gate requests even across a quick re-enable. Requests already sent may still take effect (#261).
+
 - **`/food` Report out of stock** wording no longer sounds like the out-of-stock list is empty, and it matches the two-list intent: the wishlist is “I want X”, and out of stock is “something we have is about to run out”. Empty and non-empty pick panels, the free-text form, and the home panel intro all say that; list titles stay **Wishlist** and **Out of Stock** (#249, Sentry PIXEL-2M).
 
 ### Removed

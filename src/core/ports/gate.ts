@@ -7,17 +7,20 @@ import type { Principal } from "../access.ts";
  * because a late opening must never happen.
  */
 export type Gate = {
-	open(request: { principal: Principal; spot: string }): Promise<GateResult>;
+	/** Snapshot the emergency switch before a booking or gate action begins. */
+	operationSignal?: () => AbortSignal;
+	open(request: { principal: Principal; spot: string; signal?: AbortSignal }): Promise<GateResult>;
 };
 
 export type GateResult =
 	| { opened: true }
 	/**
 	 * `not-connected`: Pixel can't open the gate at all right now (not set up, or not
-	 * logged in). `off`: an admin has switched door control off (`/admin` → Doors → **Switch door control off…**).
-	 * `failed`: it tried and couldn't.
+	 * logged in). `off`: door control is disabled.
+	 * `cancelled`: stopped before sending. `unconfirmed`: may have opened.
+	 * `failed`: busy, preparation failed or OpenR refused.
 	 */
-	| { opened: false; reason: "not-connected" | "off" | "failed" };
+	| { opened: false; reason: "not-connected" | "off" | "cancelled" | "unconfirmed" | "failed" };
 
 /** Until the gate's API is connected: never opens anything. */
 export const notConnectedGate: Gate = {

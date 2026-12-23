@@ -15,7 +15,7 @@ Read this before you create a token.
 | Webhooks are authenticated only by knowing the webhook id. Official docs say **do not use a webhook to unlock a lock**. | Never exposes a webhook. Pixel is the client: a Discord command makes one authenticated WebSocket call. |
 | Entity permissions on groups exist, but Pixel does not rely on them. | One rule in `core/home-access.ts`: tier floor, plus a capability, plus an action the file allows. |
 
-Pixel can only send catalogue actions (`light.turn_on`, `lock.unlock`, …). People cannot type a service name or extra data. Doors only lock and unlock; Pixel never unlatches. Nothing is queued or retried, so a late unlock cannot happen after HA was down.
+Pixel can only send catalogue actions (`light.turn_on`, `lock.unlock`, …). People cannot type a service name or extra data. Doors only lock and unlock; Pixel never unlatches. Pixel never queues or retries an action. A request sent before a disconnect may still take effect.
 
 ## Setup (on a test Home Assistant)
 
@@ -129,7 +129,9 @@ Grant capabilities before anyone can change something: `/admin` → People → *
 
 As someone who holds the capability, run `/ha device: workshop-light` and press **On**. The panel says what really happened, above the device's fresh state. Search the logs for `home.action` if you want to see the audit line (IDs, device, action, before, after, outcome — not a token).
 
-Doors: the **Lock** and **Unlock** buttons on a door's panel in `/ha`. `/admin` → Doors → **Switch door control off…** stops every door action at once.
+**Doors start off on every boot**, including upgrades. After checking the allow-list and grants, an admin can choose `/admin` → **Doors** → **Switch door control on**. This also enables any configured OpenR doors and parking gate. Verify **on** in the panel. If Pixel cannot save the change it stays off. See [activation and recovery](runbook.md#door-control-after-deployment-or-restart).
+
+**Lock** and **Unlock** appear on the door's private `/ha` panel for authorized members. A stop while Pixel reads the lock state cancels the unsent action permanently, even if an admin immediately enables control again. A request already sent to Home Assistant may still take effect. Check the physical lock.
 
 ## Revoke
 
@@ -137,7 +139,7 @@ Doors: the **Lock** and **Unlock** buttons on a door's panel in `/ha`. `/admin` 
 | --- | --- |
 | Stop **everything** Pixel can do in Home Assistant, at once | In HA, as the Pixel user: **Profile → Security → Long-lived access tokens → delete**. The next call is refused. Does not depend on Pixel being healthy. |
 | Stop **one device** | Remove its `actions` (or the whole entry) from `devices.yaml` and `/admin` → **Reload the access lists**. |
-| Stop **all doors** | `/admin` → Doors → **Switch door control off…**. Survives restarts. |
+| Stop **all doors** | `/admin` → Doors → **Switch door control off…** → **Switch it off**. Check the physical doors and gate for requests already sent. |
 | Stop **one person** | Ban or time them out in Discord, `/admin` → People → **Change level…** to guest, revoke their capabilities. See the [runbook](runbook.md#moderation). |
 | Replace a leaked token | Delete the old token in HA first, create a new one as the same non-admin user, put it in the secret store, restart Pixel (or `/admin` → **Reload the access lists** after a refused token). |
 

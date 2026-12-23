@@ -12,6 +12,7 @@ import {
 } from "../../../src/features/openr/index.ts";
 import { KindSwitch } from "../../../src/services/kind-switch.ts";
 import { context, IDS, principal } from "../../../src/testing/fixtures.ts";
+import { armedSwitch } from "../../door-switch.ts";
 
 const DOORS: OpenrDoor[] = [
 	{ name: "Entrance", id: "103" },
@@ -23,7 +24,7 @@ function setup(
 	options: { result?: DoorOpenResult; configured?: boolean; list?: OpenrDoor[] } = {},
 ) {
 	const open = vi.fn(async (): Promise<DoorOpenResult> => options.result ?? { opened: true });
-	const switches = new KindSwitch({ logger: silentLogger, switchable: ["door"] });
+	const { switches } = armedSwitch();
 	const reporter = { breadcrumb: vi.fn() };
 	const feature = createOpenrFeature({
 		doors: options.configured === false ? undefined : { open },
@@ -63,7 +64,7 @@ describe("/openr open", () => {
 	it("opens the door by its OpenR ID, and logs who opened which", async () => {
 		const t = setup();
 		expect(await t.run("Entrance")).toEqual({ text: "🔓 **Entrance** is opening.", private: true });
-		expect(t.open).toHaveBeenCalledWith("103");
+		expect(t.open).toHaveBeenCalledWith("103", t.switches.signal("door"));
 		expect(t.logs).toEqual([
 			{
 				level: "info",
@@ -84,7 +85,7 @@ describe("/openr open", () => {
 	it("takes the name in any case, with spaces around it", async () => {
 		const t = setup();
 		await t.run("  living ROOM ");
-		expect(t.open).toHaveBeenCalledWith("203");
+		expect(t.open).toHaveBeenCalledWith("203", t.switches.signal("door"));
 	});
 
 	it("says when it didn't open, and logs why", async () => {
@@ -98,6 +99,12 @@ describe("/openr open", () => {
 			"Entrance: failed",
 			expect.anything(),
 		);
+	});
+
+	it("warns that a transmitted request might have worked", async () => {
+		const t = setup({ result: { opened: false, reason: "unconfirmed" } });
+		expect((await t.run("Entrance")).text).toContain("may have opened");
+		expect(t.open).toHaveBeenCalledOnce();
 	});
 
 	it("refuses a door that isn't in the config, without logging what was typed", async () => {
@@ -174,14 +181,14 @@ describe("openrGate", () => {
 	const request = { principal: principal("member"), spot: "ours" };
 	const gate = (result: DoorOpenResult) => {
 		const open = vi.fn(async () => result);
-		const switches = new KindSwitch({ logger: silentLogger, switchable: ["door"] });
+		const { switches } = armedSwitch();
 		return { open, switches, gate: openrGate({ doors: { open }, gateDoor: "125", switches }) };
 	};
 
 	it("opens the gate door", async () => {
 		const t = gate({ opened: true });
 		expect(await t.gate.open(request)).toEqual({ opened: true });
-		expect(t.open).toHaveBeenCalledWith("125");
+		expect(t.open).toHaveBeenCalledWith("125", t.switches.signal("door"));
 	});
 
 	it("isn't connected while Pixel is logged out of OpenR", async () => {

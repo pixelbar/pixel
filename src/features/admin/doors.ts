@@ -3,12 +3,10 @@ import type { SubcommandDefinition, SubgroupDefinition } from "../../core/comman
 import type { ErrorReporter } from "../../core/ports/error-reporter.ts";
 import type { KindSwitch } from "../../services/kind-switch.ts";
 
-/**
- * `/admin` → Doors → **Switch door control on**: the emergency switch for door control. Off stops every
- * door action from `/ha` and `/openr open`, and the parking gate, at
- * once, for everyone, until an admin switches it back on. Admins only, private, logged
- * and left as a Sentry breadcrumb.
- */
+export const STOP_WARNING =
+	"Requests already sent may still take effect. Check the physical doors and gate.";
+
+/** The shared emergency switch for Home Assistant, OpenR and the parking gate. */
 export function createDoorsSubgroup(deps: {
 	switches: Pick<KindSwitch, "set" | "isOn">;
 	reporter: Pick<ErrorReporter, "breadcrumb">;
@@ -23,29 +21,39 @@ export function createDoorsSubgroup(deps: {
 		handler: async ({ principal, logger }) => {
 			const by = actorRef(principal);
 			const { changed, saved } = deps.switches.set("door", on, by);
+			const enabled = deps.switches.isOn("door");
+			const state = enabled ? "on" : "off";
 			// Logged here, on the command's logger, so it names the admin (ID plus names)
 			// and carries the command, like every other admin action.
 			logger.warn(
 				{
 					event: "home.kind_switched",
 					kind: "door",
-					on,
+					on: enabled,
+					requestedOn: on,
 					changed,
 					saved,
 					...actorLogFields(principal),
 				},
-				on ? "door control switched on" : "door control switched off",
+				saved ? `door control switched ${state}` : "door switch save failed, control is off",
 			);
-			deps.reporter.breadcrumb("home.kind_switched", `doors ${on ? "on" : "off"}`, { user: by });
-			const state = on ? "on" : "off";
+			deps.reporter.breadcrumb("home.kind_switched", `doors ${state}`, {
+				user: by,
+				saved: String(saved),
+			});
 			const lines = [
 				changed
 					? `Door control from Pixel is now **${state}**.`
 					: `Door control from Pixel was already **${state}**.`,
 			];
 			if (!saved) {
-				lines.push("⚠️ I couldn't save this, so it only holds until Pixel restarts. See the logs.");
+				lines.push(
+					"⚠️ I couldn't save the switch. Door control remains off. Check the logs and storage before enabling it.",
+				);
 			}
+			lines.push(
+				enabled ? "Pixel starts with door control off after every restart." : STOP_WARNING,
+			);
 			return { text: lines.join("\n"), private: true };
 		},
 	});

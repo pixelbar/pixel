@@ -165,26 +165,33 @@ export class OpenrConnection implements DoorSystem {
 		}
 	}
 
-	async open(doorId: string): Promise<DoorOpenResult> {
+	async open(doorId: string, signal: AbortSignal): Promise<DoorOpenResult> {
 		if (!this.#session) return { opened: false, reason: "logged-out" };
 		if (this.#opening.has(doorId)) return { opened: false, reason: "busy" };
+		if (signal.aborted) return { opened: false, reason: "cancelled" };
 		this.#opening.add(doorId);
+		let sent = false;
 		const deadline = AbortSignal.timeout(this.#openTimeoutMs);
 		try {
 			const session = await beforeDeadline(this.#usableSession(), deadline);
 			if (!session) {
 				return { opened: false, reason: this.#session ? "failed" : "logged-out" };
 			}
+			// A shared refresh can finish after a stop and re-enable. Check the original
+			// generation at the send boundary. Only the deadline applies to a sent request.
+			if (signal.aborted) return { opened: false, reason: "cancelled" };
+			sent = true;
 			await this.#api.openDoor(session, this.#buildingId, doorId, deadline);
-			return { opened: true };
+			return signal.aborted ? { opened: false, reason: "unconfirmed" } : { opened: true };
 		} catch (error) {
 			// Never retried. A refused session is refreshed for next time, in the background.
 			if (error instanceof OpenrError && error.status === 401) void this.#refresh();
 			this.#logger.warn(
 				{ event: "openr.open_failed", door: doorId, ...describe(error) },
-				"OpenR didn't open the door",
+				"couldn't confirm that OpenR opened the door",
 			);
-			return { opened: false, reason: "failed" };
+			const refused = error instanceof OpenrError && error.refused;
+			return { opened: false, reason: sent && !refused ? "unconfirmed" : "failed" };
 		} finally {
 			this.#opening.delete(doorId);
 		}

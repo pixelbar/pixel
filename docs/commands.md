@@ -134,7 +134,7 @@ Pressing one sends it once, then says what really happened above the device's fr
 	caption="After pressing Off: what happened, then the light's state now."
 />
 
-A door has **Lock** and **Unlock**, for members with `ha-doors` or `ha-admin`. Pixel never unlatches a door. While admins have switched door control off, a door shows no buttons and says why.
+A door has **Lock** and **Unlock**, for members with `ha-doors` or `ha-admin`. Pixel never unlatches a door. While door control is off, a door shows no buttons and says why.
 
 <PxPanel
 	command="/ha"
@@ -236,7 +236,7 @@ When you're not parked, pick how long. The lengths come from the parking setting
 	caption="Not parked: a button for each length, and which spots are free, taken or closed."
 />
 
-Once you're parked, the panel says where. **Open the gate** opens it again, if it didn't open or you need it again. **Leave** frees your spot when you go. The **Stay … longer** buttons only offer what fits before the spot closes, or 23:59.
+Once you're parked, the panel says where. **Open the gate** makes a new request. If the result is uncertain, check the gate before trying again. **Leave** frees your spot when you go. The **Stay … longer** buttons only offer what fits before the spot closes, or 23:59.
 
 <PxPanel
 	command="/park"
@@ -262,7 +262,7 @@ The building's doors, through OpenR. This needs the `openr` capability. The park
 
 <PxCommand :level="4" sig="/openr open door:" tier="member" reply="private" autocomplete :caps="['openr']" :options="{ 'door:': 'Which door.' }">
 
-Opens one of the building's doors. Pixel asks once: if it doesn't open, try again in a moment. Refused while admins have switched door control off.
+Opens one of the building's doors. Pixel asks once. If the result is uncertain, check the door before trying again. Door control must be on.
 
 </PxCommand>
 
@@ -331,7 +331,7 @@ The channels where Pixel announces that the space opened or closed, and where it
 
 ### Doors {#admin-doors}
 
-Door control from Pixel, on or off. **Switch door control off…** (Pixel asks first) stops every door action from Pixel at once, for everyone: Home Assistant's doors, OpenR's doors and the parking gate. **Switch door control on** brings it back. It stays as set across restarts. It doesn't lock a physical door.
+Door control starts **off** after every restart. **Switch door control on** enables Home Assistant doors, OpenR doors and the parking gate together. **Switch door control off…** asks for confirmation. **Switch it off** blocks new requests and cancels any that Pixel hasn't sent yet. Requests already sent may still take effect. Check the physical doors and gate.
 
 ### Doorbell {#admin-doorbell}
 

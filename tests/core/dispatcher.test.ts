@@ -290,6 +290,28 @@ describe("Dispatcher", () => {
 			expect(result.reply.text).toBe("done");
 		});
 
+		it("keeps the original operation signal across identity checks and the placeholder", async () => {
+			const first = new AbortController();
+			let current = first;
+			const { dispatcher } = setup([
+				command({
+					name: "slow",
+					placeholder,
+					operationSignal: () => current.signal,
+					handler: async ({ signal }) => ({ text: signal?.aborted ? "cancelled" : "ready" }),
+				}),
+			]);
+			const request = { actor: as(IDS.guest), command: "slow", args: {} };
+			const pending = dispatcher.dispatch(request, {
+				onPending: async () => {
+					first.abort();
+					current = new AbortController();
+				},
+			});
+			expect((await pending).reply.text).toBe("cancelled");
+			expect((await dispatcher.dispatch(request)).reply.text).toBe("ready");
+		});
+
 		it("inherits private visibility from the command", async () => {
 			const { dispatcher } = setup([command({ name: "p", placeholder, private: true })]);
 			const onPending = vi.fn(async () => {});

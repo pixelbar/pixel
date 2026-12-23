@@ -27,7 +27,7 @@ import type {
 	FormInput,
 } from "../../core/ui.ts";
 import { type DoorbellAdminDeps, describeDoorbell } from "./doorbell.ts";
-import { describeDoors } from "./doors.ts";
+import { describeDoors, STOP_WARNING } from "./doors.ts";
 import { describeStates } from "./roles.ts";
 
 /**
@@ -435,7 +435,8 @@ export function createAdminPanel(deps: AdminPanelDeps): {
 					[
 						describeDoors(deps.switches),
 						"",
-						"Off stops every door action from Pixel at once, for everyone: Home Assistant's doors, OpenR's doors and the parking gate.",
+						"This switch covers Home Assistant doors, OpenR doors and the parking gate. It starts off after every restart.",
+						"Switching off cancels requests Pixel hasn't sent yet.",
 					],
 					[
 						[
@@ -942,7 +943,8 @@ export function createAdminPanel(deps: AdminPanelDeps): {
 			reply: panel(
 				"Switch door control off?",
 				[
-					"Nobody will be able to lock or unlock a door, or open the parking gate, from Pixel until an admin switches it back on.",
+					"Pixel will cancel unsent requests and block new door and gate actions until an admin switches control back on.",
+					STOP_WARNING,
 				],
 				[
 					[

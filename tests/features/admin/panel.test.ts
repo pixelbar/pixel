@@ -88,7 +88,11 @@ function setup(
 		logger: silentLogger,
 		reporter: nullErrorReporter,
 	});
-	const switches = new KindSwitch({ logger: silentLogger, switchable: ["door"] });
+	const switches = new KindSwitch({
+		file: join(dir, "home-switches.state"),
+		logger: silentLogger,
+		switchable: ["door"],
+	});
 	const routes = new AnnouncementRoutes();
 	const doorbellSettings = new DoorbellSettings({ logger: silentLogger });
 	const doorbellCheck = vi.fn(
@@ -609,7 +613,10 @@ describe("the doorbell", () => {
 describe("doors and OpenR", () => {
 	it("asks before switching door control off, and switches it back on", async () => {
 		const t = setup();
-		const doors = await section(t, "doors");
+		const initial = await section(t, "doors");
+		expect(t.switches.isOn("door")).toBe(false);
+		const doors = replyOf(await t.click(initial, "Switch door control on"));
+		expect(doors.text).toContain("after every restart");
 		const ask = replyOf(await t.click(doors, "Switch door control off…"));
 		expect(labels(ask)).toEqual(["Switch it off", "Cancel"]);
 		expect(t.switches.isOn("door")).toBe(true);

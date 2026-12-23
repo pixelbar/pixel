@@ -136,7 +136,7 @@ export function buildCore(
 	const homeDevices = config.homeAssistant
 		? HomeDeviceStore.open({ dir: config.homeAssistantDir, kinds: HOME_KINDS })
 		: HomeDeviceStore.empty();
-	// Everything starts on; what an admin switches off is remembered across restarts.
+	// Doors require explicit activation on every boot, even with a saved OpenR session.
 	const switches = new KindSwitch({
 		file: join(config.dataDir, "home-switches.state"),
 		logger,

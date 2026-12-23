@@ -103,6 +103,8 @@ export type Form = {
 export type ActionResult = { reply: Reply } | { form: Form };
 
 export type ActionContext = {
+	/** Original operation signal, captured before identity resolution. */
+	signal?: AbortSignal;
 	args: Args;
 	users: Readonly<Record<string, ResolvedUser>>;
 	channels: Readonly<Record<string, ResolvedChannel>>;
@@ -117,6 +119,8 @@ export type ActionContext = {
  * dispatcher checks access and arguments again on every use.
  */
 export type ActionDefinition = {
+	/** Like a command's operationSignal, a synchronous snapshot only. */
+	operationSignal?: () => AbortSignal;
 	/** `feature.verb`: lowercase letters, digits and dashes, dot-separated, at most 64. */
 	name: string;
 	access: Access;
