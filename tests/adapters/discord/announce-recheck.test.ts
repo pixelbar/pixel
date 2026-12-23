@@ -15,7 +15,7 @@ import type { Publisher } from "../../../src/core/announcement.ts";
 import { silentLogger } from "../../../src/core/logger.ts";
 
 const BOT_CHANNEL = "100000000000000002";
-const CLOSING_CHANNEL = "100000000000000003";
+const OTHER_CHANNEL = "100000000000000003";
 const HIDDEN = "the bot lacks these permissions there: ViewChannel";
 
 const channel: AnnouncementChannel = {
@@ -148,14 +148,14 @@ describe("ConfiguredChannels", () => {
 
 	const both = [
 		{ id: "discord:bot-status", channelId: BOT_CHANNEL, required: LIVE_PERMISSIONS },
-		{ id: "discord:closing-time", channelId: CLOSING_CHANNEL, required: TIMELINE_PERMISSIONS },
+		{ id: "discord:bot", channelId: OTHER_CHANNEL, required: TIMELINE_PERMISSIONS },
 	];
 
 	it("registers every channel it can open, and reports the others", async () => {
 		const { configured, problems, registered, reportError } = setup(both);
 		problems.set(BOT_CHANNEL, HIDDEN);
 		await configured.start();
-		expect(registered).toEqual(["discord:closing-time"]);
+		expect(registered).toEqual(["discord:bot"]);
 		expect(configured.hasProblems()).toBe(true);
 		expect(reportError).toHaveBeenCalledOnce();
 		expect(String(reportError.mock.calls[0]?.[0])).toContain(
@@ -169,7 +169,7 @@ describe("ConfiguredChannels", () => {
 		await configured.start();
 		problems.delete(BOT_CHANNEL);
 		await configured.retry();
-		expect(registered).toEqual(["discord:closing-time", "discord:bot-status"]);
+		expect(registered).toEqual(["discord:bot", "discord:bot-status"]);
 		expect(configured.hasProblems()).toBe(false);
 		// Nothing left to retry: it isn't registered twice.
 		await configured.retry();

@@ -103,11 +103,6 @@ const deps = () => ({
 	wiki: new FakeWiki(),
 	timezone: "Europe/Amsterdam",
 	logger: silentLogger,
-	closingTime: {
-		enabled: () => false,
-		file: "data/closing-time.md",
-		message: () => "The space is closing.",
-	},
 	foodWishlist: new FoodWishlistStore({ logger: silentLogger }),
 	foodAlertChannelId: () => undefined,
 	doorbell: {
@@ -202,7 +197,6 @@ describe("buildFeatures", () => {
 				.sort(),
 		).toEqual([
 			"admin",
-			"closing-time",
 			"events",
 			"feedback",
 			"fishbot",
@@ -251,7 +245,6 @@ describe("buildFeatures", () => {
 		expect(registry.get("events")?.definition.access.minTier).toBe("guest");
 		expect(registry.get("info")?.definition.access.minTier).toBe("guest");
 		expect(registry.get("wiki")?.definition.access.minTier).toBe("guest");
-		expect(registry.get("closing-time")?.definition.access.minTier).toBe("member");
 	});
 });
 
@@ -310,7 +303,6 @@ function adminFeature(
 		switches: new KindSwitch({ logger: silentLogger, switchable: ["door"] }),
 		reporter,
 		now: () => new Date(90 * 60_000),
-		closingTimeFile: "data/closing-time.md",
 		parking: inMemoryParking(),
 		openr: { system: undefined, doors: [], gateDoor: undefined },
 		doorbell: {

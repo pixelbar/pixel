@@ -25,7 +25,6 @@ import {
 import type { Recheckable } from "./announce-recheck.ts";
 import { FileLivePostStore } from "./announce-state.ts";
 import { BOT_STATUS_PUBLISHER_ID } from "./bot-status.ts";
-import { CLOSING_TIME_PUBLISHER_ID } from "./closing-time.ts";
 import { createReleasePublisher, releasePublisherId } from "./release-publisher.ts";
 
 /** The id a route's publisher registers under, such as `discord:single:123…`. */
@@ -64,10 +63,6 @@ export type DiscordRoutesOptions = {
 	createBotStatusPublisher: (
 		channel: Extract<OpenedChannel, { ok: true }>["channel"],
 		channelId: string,
-	) => Publisher;
-	/** Creates a closing time publisher for a channel. */
-	createClosingTimePublisher: (
-		channel: Extract<OpenedChannel, { ok: true }>["channel"],
 	) => Publisher;
 };
 
@@ -139,27 +134,6 @@ export class DiscordAnnouncementRoutes implements RouteManager, Recheckable {
 				);
 				this.#options.reportError(
 					new Error(`Bot status announcements to ${notifications.bot} are off: ${problem}`),
-				);
-			}
-		}
-		if (notifications.closingTime) {
-			try {
-				await this.#activateClosingTime(notifications.closingTime);
-			} catch (error) {
-				const problem = error instanceof UserFacingError ? error.message : "it couldn't be set up";
-				this.#notificationProblems.set("closingTime", problem);
-				this.#logger.error(
-					{
-						event: "announcements.closing_time_off",
-						channelId: notifications.closingTime,
-						err: error,
-					},
-					"closing time announcements are off",
-				);
-				this.#options.reportError(
-					new Error(
-						`Closing time announcements to ${notifications.closingTime} are off: ${problem}`,
-					),
 				);
 			}
 		}
@@ -250,7 +224,7 @@ export class DiscordAnnouncementRoutes implements RouteManager, Recheckable {
 
 	listNotifications(): readonly NotificationChannel[] {
 		const notifications = this.#options.store.getNotifications();
-		const kinds: NotificationKind[] = ["bot", "closingTime", "parking", "foodAlert"];
+		const kinds: NotificationKind[] = ["bot", "parking", "foodAlert"];
 		return kinds.map((kind): NotificationChannel => {
 			const channelId = notifications[kind];
 			const problem = this.#notificationProblems.get(kind);
@@ -268,20 +242,14 @@ export class DiscordAnnouncementRoutes implements RouteManager, Recheckable {
 			// Validate the channel first
 			if (kind === "bot") {
 				await this.#activateBotStatus(channelId);
-			} else if (kind === "closingTime") {
-				await this.#activateClosingTime(channelId);
 			} else {
 				// For parking and foodAlert, just validate permissions
 				const opened = await this.#options.openChannel(channelId, TIMELINE_PERMISSIONS);
 				if (!opened.ok) throw new UserFacingError(cantAnnounce(opened.problem));
 			}
-		} else {
+		} else if (kind === "bot") {
 			// Clearing: unregister the publisher
-			if (kind === "bot") {
-				this.#options.announcer.unregister(BOT_STATUS_PUBLISHER_ID);
-			} else if (kind === "closingTime") {
-				this.#options.announcer.unregister(CLOSING_TIME_PUBLISHER_ID);
-			}
+			this.#options.announcer.unregister(BOT_STATUS_PUBLISHER_ID);
 		}
 		this.#notificationProblems.delete(kind);
 		const { saved } = this.#options.store.setNotification(kind, channelId);
@@ -433,12 +401,5 @@ export class DiscordAnnouncementRoutes implements RouteManager, Recheckable {
 		this.#options.announcer.register(
 			this.#options.createBotStatusPublisher(opened.channel, channelId),
 		);
-	}
-
-	async #activateClosingTime(channelId: string): Promise<void> {
-		const opened = await this.#options.openChannel(channelId, TIMELINE_PERMISSIONS);
-		if (!opened.ok) throw new UserFacingError(cantAnnounce(opened.problem));
-		this.#options.announcer.unregister(CLOSING_TIME_PUBLISHER_ID);
-		this.#options.announcer.register(this.#options.createClosingTimePublisher(opened.channel));
 	}
 }

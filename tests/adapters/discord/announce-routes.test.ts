@@ -90,12 +90,6 @@ describe("DiscordAnnouncementRoutes", () => {
 					await channel.send({ embeds: [], allowedMentions: { parse: [] } });
 				},
 			}),
-			createClosingTimePublisher: (channel) => ({
-				id: "discord:closing-time",
-				publish: async () => {
-					await channel.send({ embeds: [], allowedMentions: { parse: [] } });
-				},
-			}),
 			...options,
 		});
 		return { routes, store, registered, channels, opened, problems, reportError };

@@ -105,7 +105,7 @@ export type ConfiguredChannelsOptions = {
 };
 
 /**
- * The announcement channels set in the environment (bot status, closing time). Each
+ * The announcement channels set in the environment (bot status). Each
  * one that opens gets its publisher. One that doesn't stays off with the reason, and
  * `retry` tries it again; everything else keeps working either way.
  */

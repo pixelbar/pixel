@@ -6,7 +6,7 @@ import {
 } from "../../../src/adapters/mastodon/toots.ts";
 import type {
 	BotStatusAnnouncement,
-	ClosingTimeAnnouncement,
+	ReleaseAnnouncement,
 	SpaceStatusAnnouncement,
 } from "../../../src/core/announcement.ts";
 
@@ -29,11 +29,19 @@ const closed: SpaceStatusAnnouncement = {
 	text: "🔴 Pixelbar is now closed after being open for 4h 0m",
 };
 
-const closing: ClosingTimeAnnouncement = {
-	kind: "closing.time",
-	text: "The space is closing. Please tidy up.",
-	body: "**Closing time** <@123456789012345678> check the door",
+const released: ReleaseAnnouncement = {
+	kind: "release",
+	version: "0.27.1",
+	build: {
+		version: "0.27.1",
+		commit: "abc1234",
+		branch: "main",
+		env: "prod",
+		runtime: "cloud",
+	},
+	notes: "### Fixed\n- something",
 	at: new Date("2026-10-11T22:00:00Z"),
+	text: "Pixel 0.27.1 is out.",
 };
 
 const botUp: BotStatusAnnouncement = {
@@ -71,18 +79,16 @@ describe("tootFromAnnouncement", () => {
 	});
 
 	it("skips kinds that are not routed", () => {
-		expect(tootFromAnnouncement(closing, { kinds, visibility })).toBeUndefined();
+		expect(tootFromAnnouncement(released, { kinds, visibility })).toBeUndefined();
 		expect(tootFromAnnouncement(botUp, { kinds, visibility })).toBeUndefined();
 	});
 
-	it("toots closing.time from the portable text, never the Discord body", () => {
-		const toot = tootFromAnnouncement(closing, {
-			kinds: new Set(["closing.time"]),
+	it("toots release from the portable text", () => {
+		const toot = tootFromAnnouncement(released, {
+			kinds: new Set(["release"]),
 			visibility,
 		});
-		expect(toot?.status).toBe("The space is closing. Please tidy up.");
-		expect(toot?.status).not.toContain("**");
-		expect(toot?.status).not.toContain("<@");
+		expect(toot?.status).toBe("Pixel 0.27.1 is out.");
 	});
 
 	it("toots bot.status from the portable text", () => {

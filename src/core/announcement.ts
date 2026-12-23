@@ -56,17 +56,6 @@ export type BotStatusAnnouncement = {
 	text: string;
 };
 
-/** Closing-time reminder, posted when the space closes or via `/closing-time`. */
-export type ClosingTimeAnnouncement = {
-	kind: "closing.time";
-	/** Short plain text for platforms without rich formatting (escaped). */
-	text: string;
-	/** Operator-authored body, as written. Discord posts this with mentions disabled. */
-	body: string;
-	/** When this was posted. */
-	at: Date;
-};
-
 /** New Pixel version released, with its changelog entries. */
 export type ReleaseAnnouncement = {
 	kind: "release";
@@ -82,17 +71,12 @@ export type ReleaseAnnouncement = {
 };
 
 /** Every kind of announcement. Add new kinds here. */
-export type Announcement =
-	| SpaceStatusAnnouncement
-	| BotStatusAnnouncement
-	| ClosingTimeAnnouncement
-	| ReleaseAnnouncement;
+export type Announcement = SpaceStatusAnnouncement | BotStatusAnnouncement | ReleaseAnnouncement;
 
 /** Kind names, for config (which kinds a publisher posts). */
 export const ANNOUNCEMENT_KINDS = [
 	"space.status",
 	"bot.status",
-	"closing.time",
 	"release",
 ] as const satisfies readonly Announcement["kind"][];
 export type AnnouncementKind = Announcement["kind"];

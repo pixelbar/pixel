@@ -49,7 +49,6 @@ export function describeReleaseChannel(channel: ReleaseChannel): string {
 
 const NOTIFICATION_NAMES: Record<NotificationKind, string> = {
 	bot: "bot status",
-	closingTime: "closing time",
 	parking: "parking activity",
 	foodAlert: "food alerts",
 };
@@ -242,7 +241,7 @@ export function createAnnouncementsSubgroup(deps: {
 
 	const setNotification: SubcommandDefinition = {
 		name: "set-notification",
-		description: "Set a notification channel (bot, closing time, parking, food alerts)",
+		description: "Set a notification channel (bot, parking, food alerts)",
 		access: { minTier: "admin" },
 		private: true,
 		options: [
@@ -250,7 +249,7 @@ export function createAnnouncementsSubgroup(deps: {
 				name: "type",
 				description: "Which notification to configure",
 				type: "string",
-				choices: ["bot", "closingTime", "parking", "foodAlert"] as NotificationKind[],
+				choices: ["bot", "parking", "foodAlert"] as NotificationKind[],
 				required: true,
 			},
 			{ ...channelOption, description: "The channel to post to", required: false },

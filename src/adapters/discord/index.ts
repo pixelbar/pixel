@@ -25,7 +25,6 @@ import { ATTEND_PREFIX, createAttendanceHandler } from "./attendance-buttons.ts"
 import { createBotStatusPublisher } from "./bot-status.ts";
 import { createDiscordCalendarSource } from "./calendar-source.ts";
 import { createDiscordPoster } from "./channel-poster.ts";
-import { createClosingTimePublisher } from "./closing-time.ts";
 import { CONTROL_PREFIX, HeldControls, submittedFields, UI_FORM_PREFIX } from "./controls.ts";
 import { DiscordDirectMessenger } from "./direct-message.ts";
 import { createDoorbellHandler, DOORBELL_PREFIX } from "./doorbell-buttons.ts";
@@ -151,7 +150,7 @@ export function createDiscordAdapter(deps: DiscordAdapterDeps): DiscordAdapter {
 
 	/** Opens the configured announcement channels and registers a publisher for each usable one. */
 	async function registerPublishers(ready: Client<true>): Promise<void> {
-		// Notification channels (bot status, closing time) are now configured via /admin → Announcements
+		// Notification channels (bot status) are now configured via /admin → Announcements
 		// and registered through the routes manager below.
 
 		// Open/closed announcements and notification channels: all set with /admin → Announcements.
@@ -174,7 +173,6 @@ export function createDiscordAdapter(deps: DiscordAdapterDeps): DiscordAdapter {
 						"# Pixel's record of its online status post. Safe to delete or edit.\n",
 					),
 				),
-			createClosingTimePublisher: (channel) => createClosingTimePublisher(channel),
 		});
 		deps.announcementRoutes.use(routes);
 		await routes.start();

@@ -475,10 +475,19 @@ describe("single publisher", () => {
 	it("only announces the space", async () => {
 		const channel = new FakeChannel();
 		await single(channel).publish({
-			kind: "closing.time",
-			text: "",
-			body: "x",
+			kind: "bot.status",
+			phase: "up",
+			build: {
+				version: "0",
+				commit: undefined,
+				branch: undefined,
+				env: "local",
+				runtime: "local",
+			},
+			startedAt: T("17:30"),
 			at: T("17:30"),
+			checks: [],
+			text: "up",
 		});
 		expect(channel.sent).toEqual([]);
 	});

@@ -426,7 +426,6 @@ group("share files", () => {
 			["data/parking-windows.yaml", "config/prod/data/parking-windows.yaml", "restart"],
 			["data/parking-bookings.yaml", "config/prod/data/parking-bookings.yaml", "restart"],
 			["data/announcement-routes.yaml", "config/prod/data/announcement-routes.yaml", "restart"],
-			["data/closing-time.md", "config/prod/data/closing-time.md", "none"],
 		]);
 	});
 
@@ -451,7 +450,6 @@ group("share files", () => {
 		expect(check("home-assistant/devices.yaml", "{")).toMatch(
 			/^mirror\/home-assistant\/devices\.yaml: invalid YAML/,
 		);
-		expect(at("data/closing-time.md").check).toBeUndefined();
 		expect(at("members.yaml").check).toBeUndefined();
 	});
 

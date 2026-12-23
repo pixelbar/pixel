@@ -21,6 +21,10 @@ Until 1.0.0, releases stay on 0.x: `Added` bumps minor, `Fixed`/`Changed` (and t
 
 - **`/food` Report out of stock** wording no longer sounds like the out-of-stock list is empty, and it matches the two-list intent: the wishlist is “I want X”, and out of stock is “something we have is about to run out”. Empty and non-empty pick panels, the free-text form, and the home panel intro all say that; list titles stay **Wishlist** and **Out of Stock** (#249, Sentry PIXEL-2M).
 
+### Removed
+
+- **Closing-time reminders** (#247, Sentry PIXEL-2K). `/closing-time`, **Admin → Closing time**, and the automatic reminder after a confirmed space-closed announcement are gone. Open/closed announcements themselves are unchanged. After this deploy, Discord needs the commands re-registered (`just register`, a Release, or `just deploy dev`). `data/closing-time.md` is no longer read and is safe to delete. Leftover `notifications.closingTime` in `data/announcement-routes.yaml` is read and dropped, and disappears the next time that file is saved. Leftover `DISCORD_CLOSING_TIME_CHANNEL_ID` and `PIXEL_CLOSING_TIME_FILE` are ignored. A leftover `closing.time` in `MASTODON_ANNOUNCE_KINDS` is dropped. Operators must remove `discord_closing_time_channel_id` from `terraform.tfvars` and from Key Vault `terraform-tfvars` before the next Terraform apply.
+
 ### Security
 
 - Update vulnerable dependencies in Pixel and the documentation site.

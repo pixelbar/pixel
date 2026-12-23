@@ -97,7 +97,8 @@ describe("loadConfig", () => {
 	it("has no announcement channels unless configured", () => {
 		expect(loadConfig(VALID).discord.announce).toEqual({
 			botChannelId: undefined,
-			closingTimeChannelId: undefined,
+			parkingChannelId: undefined,
+			foodAlertChannelId: undefined,
 		});
 	});
 
@@ -108,7 +109,11 @@ describe("loadConfig", () => {
 			DISCORD_ANNOUNCE_LIVE_CHANNEL_ID: "100000000000000031",
 			DISCORD_ANNOUNCE_TIMELINE_CHANNEL_ID: "not even an id",
 		}).discord.announce;
-		expect(announce).toEqual({ botChannelId: undefined, closingTimeChannelId: undefined });
+		expect(announce).toEqual({
+			botChannelId: undefined,
+			parkingChannelId: undefined,
+			foodAlertChannelId: undefined,
+		});
 	});
 
 	it("treats the parking channel off, none, or empty as disabled, and accepts a Discord ID", () => {
@@ -124,34 +129,25 @@ describe("loadConfig", () => {
 		}
 	});
 
-	it("treats closing-time channel off, none, or empty as disabled, and accepts a Discord ID", () => {
-		expect(loadConfig(VALID).discord.announce.closingTimeChannelId).toBeUndefined();
-		for (const value of ["", "off", "OFF", "none", "None"]) {
-			expect(
-				loadConfig({ ...VALID, DISCORD_CLOSING_TIME_CHANNEL_ID: value }).discord.announce
-					.closingTimeChannelId,
-			).toBeUndefined();
-		}
+	it("ignores leftover closing-time settings so a deploy that still has them keeps starting", () => {
+		expect(() =>
+			loadConfig({
+				...VALID,
+				DISCORD_CLOSING_TIME_CHANNEL_ID: "100000000000000099",
+				PIXEL_CLOSING_TIME_FILE: "/etc/pixel/closing.md",
+			}),
+		).not.toThrow();
 		expect(
-			loadConfig({ ...VALID, DISCORD_CLOSING_TIME_CHANNEL_ID: "100000000000000099" }).discord
-				.announce.closingTimeChannelId,
-		).toBe("100000000000000099");
-		expect(() => loadConfig({ ...VALID, DISCORD_CLOSING_TIME_CHANNEL_ID: "#members" })).toThrow(
-			/DISCORD_CLOSING_TIME_CHANNEL_ID/,
-		);
-	});
-
-	it("defaults the closing-time file to data/closing-time.md, or a custom path", () => {
-		expect(loadConfig(VALID).closingTimeFile).toBe("data/closing-time.md");
-		expect(loadConfig({ ...VALID, PIXEL_DATA_DIR: "/var/lib/pixel" }).closingTimeFile).toBe(
-			"/var/lib/pixel/closing-time.md",
-		);
-		expect(
-			loadConfig({ ...VALID, PIXEL_CLOSING_TIME_FILE: " /etc/pixel/closing.md " }).closingTimeFile,
-		).toBe("/etc/pixel/closing.md");
-		expect(loadConfig({ ...VALID, PIXEL_CLOSING_TIME_FILE: "" }).closingTimeFile).toBe(
-			"data/closing-time.md",
-		);
+			loadConfig({
+				...VALID,
+				DISCORD_CLOSING_TIME_CHANNEL_ID: "#members",
+				PIXEL_CLOSING_TIME_FILE: " /etc/pixel/closing.md ",
+			}).discord.announce,
+		).toEqual({
+			botChannelId: undefined,
+			parkingChannelId: undefined,
+			foodAlertChannelId: undefined,
+		});
 	});
 
 	it("takes the data directory from PIXEL_DATA_DIR and rejects an empty one", () => {
@@ -497,12 +493,31 @@ describe("Mastodon settings", () => {
 				MASTODON_INSTANCE: INSTANCE,
 				MASTODON_ACCESS_TOKEN: TOKEN,
 				MASTODON_VISIBILITY: "public",
-				MASTODON_ANNOUNCE_KINDS: "space.status, closing.time",
+				MASTODON_ANNOUNCE_KINDS: "space.status, bot.status",
 			}).mastodon,
 		).toMatchObject({
 			visibility: "public",
-			kinds: ["space.status", "closing.time"],
+			kinds: ["space.status", "bot.status"],
 		});
+	});
+
+	it("drops leftover closing.time from Mastodon announce kinds so startup still works", () => {
+		expect(
+			loadConfig({
+				...VALID,
+				MASTODON_INSTANCE: INSTANCE,
+				MASTODON_ACCESS_TOKEN: TOKEN,
+				MASTODON_ANNOUNCE_KINDS: "space.status, closing.time",
+			}).mastodon?.kinds,
+		).toEqual(["space.status"]);
+		expect(
+			loadConfig({
+				...VALID,
+				MASTODON_INSTANCE: INSTANCE,
+				MASTODON_ACCESS_TOKEN: TOKEN,
+				MASTODON_ANNOUNCE_KINDS: "closing.time",
+			}).mastodon?.kinds,
+		).toEqual([]);
 	});
 
 	it("treats announce kinds off, none, or empty as no kinds", () => {

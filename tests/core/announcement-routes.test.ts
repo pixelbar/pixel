@@ -15,7 +15,6 @@ const manager = (): RouteManager => ({
 	removeRelease: vi.fn(async () => ({ removed: true, saved: true })),
 	listNotifications: vi.fn(() => [
 		{ kind: "bot" as const, channelId: undefined },
-		{ kind: "closingTime" as const, channelId: undefined },
 		{ kind: "parking" as const, channelId: undefined },
 		{ kind: "foodAlert" as const, channelId: undefined },
 	]),

@@ -24,8 +24,6 @@ export type StoredRoute = { style: SpaceAnnounceStyle; channelId: string };
 export type NotificationChannels = {
 	/** Bot online/offline status. */
 	bot?: string;
-	/** Closing time reminders. */
-	closingTime?: string;
 	/** Parking activity (admin-only). */
 	parking?: string;
 	/** Food out-of-stock alerts (admin-only). */
@@ -42,7 +40,10 @@ const fileSchema = z.strictObject({
 		.max(MAX_ROUTES),
 	// Older files have only `routes`; treat a missing list as empty.
 	releaseChannels: z.array(snowflake).max(MAX_ROUTES).optional().default([]),
-	// Notification channels (bot status, closing time, parking, food alerts). All optional.
+	// Notification channels (bot status, parking, food alerts). All optional.
+	// closingTime was removed with the closing-time feature: read and drop it so a
+	// leftover key doesn't mark the whole file unreadable (same idea as schedules' old
+	// mentions flag). It disappears from the file the next time routes are saved.
 	notifications: z
 		.strictObject({
 			bot: snowflake.optional(),
@@ -50,6 +51,7 @@ const fileSchema = z.strictObject({
 			parking: snowflake.optional(),
 			foodAlert: snowflake.optional(),
 		})
+		.transform(({ closingTime: _legacy, ...kept }) => kept)
 		.optional()
 		.default({}),
 });
@@ -80,7 +82,7 @@ export class AnnouncementRouteStore {
 		return this.#releaseChannels;
 	}
 
-	/** Get notification channels (bot, closing time, parking, food alerts). */
+	/** Get notification channels (bot, parking, food alerts). */
 	getNotifications(): Readonly<NotificationChannels> {
 		return { ...this.#notifications };
 	}
