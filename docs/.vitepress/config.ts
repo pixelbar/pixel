@@ -196,6 +196,7 @@ export default defineConfig({
 							text: "0025 · Attendance poll buttons",
 							link: "/maintainers/adr/0025-attendance-poll-buttons",
 						},
+						{ text: "0027 · Single instance", link: "/maintainers/adr/0027-single-instance" },
 					],
 				},
 			],

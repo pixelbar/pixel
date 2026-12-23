@@ -20,18 +20,17 @@ Until 1.0.0, releases stay on 0.x: `Added` bumps minor, `Fixed`/`Changed` (and t
 - **Food alerts name who added or removed an item.** New wishlist entries, admin removals, admin out-of-stock clears, and emptying the wishlist or out-of-stock list now post the person's display name (no ping), matching the existing out-of-stock and member-clear wording. Joining an existing wishlist request (+1) still sends no notification. Emptying a list only goes ahead if it still matches the confirmation, so a second click while the alert is posting cannot wipe items added since.
 - **`/food` panel header** is titled **🛒 Food** instead of **🛒 Food Wishlist**, so it is distinct from the **Wishlist** list heading below (#253, Sentry PIXEL-2Q).
 
-### Fixed
-
-- **Terraform PR checks** now validate without Azure credentials. Stateful checks require protected `main`, separate planning identities and environment approval. Maintainers must [migrate permissions](docs/runbook.md#terraform-plan-migration) before enabling them (#263).
-
-- **Discord role sync** keeps an admin's level change across restarts until Discord confirms it for every linked account. The private admin panel flags pending changes. Before upgrading with two-way sync enabled, reconcile any old failed pushes using the [runbook](docs/runbook.md#role-sync-recovery) (#262).
-- **Door control** restores the last saved setting even after a crash. Missing or invalid state starts off. A failed save leaves control off in memory and warns admins. Switching off cancels unsent Home Assistant, OpenR and parking gate requests even across a quick re-enable. Requests already sent may still take effect (#261).
-
-- **`/food` Report out of stock** wording no longer sounds like the out-of-stock list is empty, and it matches the two-list intent: the wishlist is “I want X”, and out of stock is “something we have is about to run out”. Empty and non-empty pick panels, the free-text form, and the home panel intro all say that; list titles stay **Wishlist** and **Out of Stock** (#249, Sentry PIXEL-2M).
-
 ### Removed
 
 - **Closing-time reminders** (#247, Sentry PIXEL-2K). `/closing-time`, **Admin → Closing time**, and the automatic reminder after a confirmed space-closed announcement are gone. Open/closed announcements themselves are unchanged. After this deploy, Discord needs the commands re-registered (`just register`, a Release, or `just deploy dev`). `data/closing-time.md` is no longer read and is safe to delete. Leftover `notifications.closingTime` in `data/announcement-routes.yaml` is read and dropped, and disappears the next time that file is saved. Leftover `DISCORD_CLOSING_TIME_CHANNEL_ID` and `PIXEL_CLOSING_TIME_FILE` are ignored. A leftover `closing.time` in `MASTODON_ANNOUNCE_KINDS` is dropped. Operators must remove `discord_closing_time_channel_id` from `terraform.tfvars` and from Key Vault `terraform-tfvars` before the next Terraform apply.
+
+### Fixed
+
+- **Terraform PR checks** now validate without Azure credentials. Stateful checks require protected `main`, separate planning identities and environment approval. Maintainers must [migrate permissions](docs/runbook.md#terraform-plan-migration) before enabling them (#263).
+- **Discord role sync** keeps an admin's level change across restarts until Discord confirms it for every linked account. The private admin panel flags pending changes. Before upgrading with two-way sync enabled, reconcile any old failed pushes using the [runbook](docs/runbook.md#role-sync-recovery) (#262).
+- **Door control** restores the last saved setting even after a crash. Missing or invalid state starts off. A failed save leaves control off in memory and warns admins. Switching off cancels unsent Home Assistant, OpenR and parking gate requests even across a quick re-enable. Requests already sent may still take effect (#261).
+- **`/food` Report out of stock** wording no longer sounds like the out-of-stock list is empty, and it matches the two-list intent: the wishlist is “I want X”, and out of stock is “something we have is about to run out”. Empty and non-empty pick panels, the free-text form, and the home panel intro all say that; list titles stay **Wishlist** and **Out of Stock** (#249, Sentry PIXEL-2M).
+- **Deploys and restarts** now hand Discord and background jobs to one worker at a time (#11). Expect a short pause. [Stop the old version first](docs/runbook.md#single-instance-handover) on the first upgrade or when rolling back to a version without the lock.
 
 ### Security
 

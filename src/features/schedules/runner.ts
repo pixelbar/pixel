@@ -39,6 +39,8 @@ export type RunnerDeps = {
 	 * post still never goes out twice. Keep one set for the life of the runner.
 	 */
 	handled: Set<string>;
+	/** Stop taking new occurrences when retiring. Finish recording a post already sent. */
+	active?: () => boolean;
 };
 
 /** The occurrence a schedule should handle at `now`, and how many it's skipping, or undefined if none is due. */
@@ -132,6 +134,7 @@ export async function runDue(deps: RunnerDeps, now: Date): Promise<void> {
 	if (deps.store.problem || !deps.posts.ready) return;
 	const log = deps.logger.child({ component: "schedules" });
 	for (const { id } of deps.store.all()) {
+		if (deps.active && !deps.active()) return;
 		const schedule = deps.store.get(id);
 		if (!schedule || schedule.paused) continue;
 		const due = dueOccurrence(schedule, deps.timezone, now);
@@ -228,6 +231,7 @@ export async function runDue(deps: RunnerDeps, now: Date): Promise<void> {
 		}
 	}
 	await remindDue(deps, now, log);
+	if (deps.active && !deps.active()) return;
 	await deps.attendance?.runDue(now, deps.stillAllowed, deps.handled);
 }
 
@@ -239,6 +243,7 @@ export async function runDue(deps: RunnerDeps, now: Date): Promise<void> {
  */
 async function remindDue(deps: RunnerDeps, now: Date, log: Logger): Promise<void> {
 	for (const { id } of deps.store.all()) {
+		if (deps.active && !deps.active()) return;
 		const schedule = deps.store.get(id);
 		if (!schedule?.lastPoll) continue;
 		if (

@@ -1,4 +1,5 @@
 import { type PlatformActor, splitRef, tierRank } from "./access.ts";
+import { type Stop, startTicks } from "./feature.ts";
 import type { Logger } from "./logger.ts";
 import type { AccessStore, AccessView, MemberTier } from "./ports/access-store.ts";
 import type { ErrorReporter } from "./ports/error-reporter.ts";
@@ -136,30 +137,33 @@ export class RoleSync {
 	}
 
 	/** Runs now and then every `everyMs`. Returns the stop function. */
-	start(): () => void {
-		const tick = () => {
-			this.run().catch((error: unknown) => {
-				this.#logger.error({ event: "role_sync.failed", err: error }, "role sync failed");
-				this.#reporter.captureBackground(error, "role-sync");
-			});
-		};
-		tick();
-		const timer = setInterval(tick, this.#everyMs);
-		return () => clearInterval(timer);
+	start(active?: () => boolean): Stop {
+		return startTicks(
+			this.#everyMs,
+			async () => {
+				try {
+					await this.run(active);
+				} catch (error) {
+					this.#logger.error({ event: "role_sync.failed", err: error }, "role sync failed");
+					this.#reporter.captureBackground(error, "role-sync");
+				}
+			},
+			active,
+		);
 	}
 
-	async run(): Promise<SyncOutcome> {
+	async run(active?: () => boolean): Promise<SyncOutcome> {
 		// A slow Discord could make runs overlap; the next tick picks up anything missed.
 		if (this.#running) return { kind: "done", applied: 0, skipped: 0, heldBack: 0 };
 		this.#running = true;
 		try {
-			return await this.#run();
+			return await this.#run(active);
 		} finally {
 			this.#running = false;
 		}
 	}
 
-	async #run(): Promise<SyncOutcome> {
+	async #run(active?: () => boolean): Promise<SyncOutcome> {
 		// Anyone whose roles Pixel pushed within two runs of now is left for a later run.
 		const since = this.#now() - 2 * this.#everyMs;
 		const list: HolderList = await this.#roles.holders();
@@ -180,6 +184,7 @@ export class RoleSync {
 		let applied = 0;
 		let skipped = 0;
 		for (const change of plan.changes) {
+			if (active && !active()) break;
 			const planned = view.records.get(change.userId);
 			const now = this.#access.view.records.get(change.userId);
 			const ids = planned ? discordIds(planned.ids) : [change.userId];

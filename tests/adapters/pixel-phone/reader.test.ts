@@ -195,6 +195,24 @@ describe("the pixel-phone queue reader", () => {
 		expect(queue.receives).toBe(5);
 	});
 
+	it("leaves a late batch for the next worker and never polls as a standby", async () => {
+		vi.useFakeTimers();
+		const { queue, emit, reader } = setup();
+		const idle = reader.start(() => false);
+		await vi.advanceTimersByTimeAsync(0);
+		await idle();
+		expect(queue.receives).toBe(0);
+		const batch = Promise.withResolvers<QueueMessage[]>();
+		queue.receive = () => batch.promise;
+		const stop = reader.start(() => true);
+		await vi.advanceTimersByTimeAsync(0);
+		const drained = stop();
+		batch.resolve([message(ringing)]);
+		await drained;
+		expect(emit).not.toHaveBeenCalled();
+		expect(queue.deleted).toEqual([]);
+	});
+
 	it("doesn't start another poll when stopped while one runs", async () => {
 		vi.useFakeTimers();
 		const { queue, reader } = setup();
