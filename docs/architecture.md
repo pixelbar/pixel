@@ -19,7 +19,7 @@
 | Mastodon publisher (outbound toots; no input)               | Bluesky and other outbound publishers               |
 | Tiers from `config/admins.yaml` and `config/members.yaml`, with optional two-way role sync ([ADR 0020](adr/0020-two-way-role-sync.md)) | Reading Discord roles to authorise a command |
 | SpaceAPI status, Discord events, info, help, whoami         | A database (none: access, schedules and planned linking are files) |
-| Sentry, pino, `just`, CI, Terraform bootstrap + `dev` + `prod` stacks, one answering instance per deploy ([ADR 0021](adr/0021-instance-lease.md)) | |
+| Sentry, pino, `just`, CI, Terraform bootstrap + `dev` + `prod` stacks, one gateway and worker ([ADR 0027](adr/0027-single-instance.md)) | |
 
 **Non-goals:** horizontal scaling, input from broadcast platforms, LLM chat, languages other than English.
 
@@ -447,7 +447,7 @@ When the space opens or closes, the `status` feature announces it through the an
 - **Sentry** (`@sentry/node`) is initialised in `src/instrument.ts`, which is loaded with `--import` before the app. If no DSN is set, it does nothing.
   - Each command scope carries the tags `command`, `feature`, `platform` and `tier`. The Sentry user is the stable platform ID (`discord:<id>`), so a user's issues can be traced over time, with their Discord handle as `username` and display name as `name` so people can recognise them.
   - **The Discord ID is on every error that can be traced to someone.** The dispatcher runs each command (and each autocomplete) inside `ErrorReporter.withContext`, which sets the user and tags on Sentry's isolation scope for the whole run, starts a `command` span, and counts a `pixel.command` metric. So an error reported anywhere beneath it, however deep (Home Assistant unreachable, the role mirror, a background report) carries who asked, as do breadcrumbs, traces and Sentry Logs from that moment. Two commands at once stay separate. A failure handling an interaction in the Discord adapter names the person too (`captureBackground(error, source, actor)`). Errors with no person behind them (SpaceAPI polling, startup, an uncaught exception outside a command) have no user. `dataCollection.userInfo: false` doesn't affect this: it only stops Sentry inferring IP addresses and the like. A test with a real Sentry client checks the ID is on the sent events.
-  - **Tracing** is on (`tracesSampleRate` from `SENTRY_TRACES_SAMPLE_RATE`, default `1`). Discord commands are not HTTP, so the command span is started in `withContext`. Outgoing HTTP (SpaceAPI, Home Assistant, Discord's API, Mastodon) is traced by the default HTTP and fetch integrations. Incoming `/healthz` and `/readyz` probes are ignored, and they are **not** counted as request sessions: Pixel's session is the process (`processSessionIntegration`, a default), so crash-free rate tracks the bot staying up, not Azure poking it.
+  - **Tracing** is on (`tracesSampleRate` from `SENTRY_TRACES_SAMPLE_RATE`, default `1`). Discord commands are not HTTP, so the command span is started in `withContext`. Outgoing HTTP (SpaceAPI, Home Assistant, Discord's API, Mastodon) is traced by the default HTTP and fetch integrations. Incoming `/healthz`, `/readyz` and `/servingz` probes are ignored, and they are **not** counted as request sessions: Pixel's session is the process (`processSessionIntegration`, a default), so crash-free rate tracks the bot staying up, not Azure poking it.
   - **Runtime metrics** (`nodeRuntimeMetricsIntegration`) send CPU, memory, event-loop delay and uptime every 30 seconds.
   - **Profiling** (`@sentry/profiling-node`) attaches a CPU profile to sampled traces (`profileLifecycle: "trace"`). `profileSessionSampleRate` comes from `SENTRY_PROFILE_SESSION_SAMPLE_RATE` (default `1`). The native integration is left out when the rate is `0`.
   - Errors are not sampled (`sampleRate` is `1`).
@@ -462,7 +462,7 @@ When the space opens or closes, the `status` feature announces it through the an
   - **Secrets:** pino redacts `token` and authorization headers by name, and every line written (console and file) has anything shaped like a bot or Home Assistant token masked on the way out. Sentry's copy is scrubbed again in `beforeSendLog`.
   - **Failures nobody caught:** an unhandled promise rejection and an uncaught exception are logged too (`process.unhandled_rejection`, `process.uncaught_exception`), so they reach the file and Sentry as well as the console. Neither changes whether the process exits: a rejection is logged and the bot carries on (like Sentry's default), and an exception still ends the process.
 - **Heartbeat** (`observability/heartbeat.ts`): a dead bot can't report its own death, and Discord doesn't health-check bots, so Pixel checks in with a **Sentry cron monitor** (`pixel-<env>`, one per environment) every `PIXEL_HEARTBEAT_MINUTES` (default 5), and when Discord connects. A check-in is `ok` while the Discord gateway is connected and `error` while the process is up but disconnected. Sentry creates and updates the monitor from the first check-in (interval schedule, five minutes' margin so a deploy or restart doesn't count, one missed or failed check-in opens an issue, one good one resolves it). So a crash, a hang, a lost Discord connection or the host going down becomes a Sentry issue within about ten minutes. Off without a DSN, with `PIXEL_HEARTBEAT_MINUTES=0`, or when `PIXEL_ENV=local` (`planHeartbeat` decides, and startup logs `heartbeat.off` with the reason): laptops would otherwise share one `pixel-local` monitor that opens an issue every time someone stops `just dev`. A failing check-in is logged and never affects the bot.
-- **Health:** a small HTTP server exposes `/healthz` (process alive) and `/readyz` (Discord gateway connected).
+- **Health:** a small HTTP server exposes `/healthz` (process alive), `/readyz` (ready for Azure to retire the previous revision) and `/servingz` (this worker is accepting Discord interactions).
 
 ## Configuration
 
@@ -532,7 +532,7 @@ How the hosted pieces fit together (diagrams of Azure, GitHub, Discord, Home Ass
 
 There is **no database**. Access, schedules and (planned) account linking are files. Do not add Postgres because an old issue said so (#15, #18).
 
-- **Platform:** Azure Container Apps, **exactly one replica**, no ingress, with a managed identity. A Discord gateway connection needs an always-on process. Two replicas would both connect and answer every command twice. Max replicas = 1 (not a variable). This stack pins min=max=1 and `revision_mode = Single`, but a new revision still starts before the old one stops. During that overlap the **newest instance answers** ([ADR 0021](adr/0021-instance-lease.md)): it claims `instance.lease` in `PIXEL_DATA_DIR` once connected, the adapter checks the lease before handling an interaction, and the old instance stands by (no answers, no background work, disconnected, posts nothing) until it's stopped. It fails open if the share can't be read. A database lock is not a plan; there is no database.
+- **Platform:** Azure Container Apps uses a managed identity, no ingress, Single revision mode and a fixed one replica per revision. Revisions can overlap. Only the owner of `PIXEL_DATA_DIR/instance.lock` can start the core, gateway, queue reader or background jobs. A waiting revision passes the rollout probe after observing the previous owner's heartbeat. It takes over only after that owner exits. Failed claims and uncertain ownership fail closed. See [ADR 0027](adr/0027-single-instance.md) and [first upgrade and recovery](runbook.md#single-instance-handover).
 - **Images:** local `just deploy dev` pushes `ghcr.io/pixelbar/pixel:<sha>` (or a `dev-dirty-*` tag) and moving `:dev` for Azure `dev`. Merges to `main` push the SHA and moving `:main` via [`.github/workflows/cd.yml`](../.github/workflows/cd.yml). A Release rebuilds from the bump commit and also tags `:vX.Y.Z`. Builds are **linux/amd64** (Azure Container Apps); the Mini is arm64, so `just deploy dev` cross-builds. The images contain no secrets and no access lists. The GHCR package is **public** so Container Apps can pull without a registry password. If it is ever private again, `dev` can set `container_registry_server` / `container_registry_username` and Key Vault `ghcr-pull-token`. The running app pins an explicit tag, never `latest` alone. After first create, **dev** Terraform ignores that pin so apply cannot roll it back (#73). Prod apply will set `container_image`. CI still builds with `push: false` as a smoke check.
 - **Secrets:** Key Vault. Discord token, Home Assistant token, Sentry DSN, Tailscale auth key, `admins.yaml`, and optional `ghcr-pull-token` (private GHCR only) reach the container as secrets, never as image layers or Terraform state. The app ones are written only by `just secrets-push dev|prod` ([ADR 0016](adr/0016-secrets-sync.md), [ADR 0017](adr/0017-one-writer-for-app-secrets.md)); Terraform writes only the Tailscale key and `ghcr-pull-token`, from ephemeral write-only inputs (`write_secrets`). Prod must not receive the Mini local / Pixel Dev token (that bot lives in `pixel-dev-kv`).
 - **Access files:** `admins.yaml` is a **read-only** Key Vault secret mount. `members.yaml` is rewritten by admin commands, so it **cannot** be a read-only secret mount. It lives on a **writable Azure Files volume with snapshots**. `config/home-assistant/` is on the same volume: `devices.yaml` is a human allow-list (changed with `just ha-devices`). There is no block-list (#6).
@@ -601,6 +601,9 @@ flowchart TD
   img --> sentry[Sentry maps environment prod]
   img --> approve[Environment prod approval]
   approve --> roll[az containerapp update pixel-prod]
+  roll -.-> wait["New revision waits on the share"]
+  wait --> drain["Old worker stops and releases the lock"]
+  drain --> serve["New owner connects and starts jobs"]
   roll --> approve2[Environment prod approval]
   approve2 --> register[Register prod slash commands]
   tag --> pages[VitePress to GitHub Pages]
@@ -617,6 +620,9 @@ flowchart TD
   resolve -->|yes| check[just check on that commit]
   check --> img["GHCR :sha and :dev"]
   img --> roll["Environment dev: az containerapp update pixel-dev"]
+  roll -.-> wait["New revision waits on the share"]
+  wait --> drain["Old worker stops and releases the lock"]
+  drain --> serve["New owner connects and starts jobs"]
   roll --> register[Register dev slash commands]
   roll --> sentry[Sentry maps environment dev]
   human --> note[Never touches pixel-prod]
@@ -659,3 +665,4 @@ Record significant decisions as short ADRs in `docs/adr/NNNN-title.md`. Numbers 
 | 0019 | Parking state is three files in `PIXEL_DATA_DIR`, one per rate of change: spots and settings, opening times, and bookings (deleted when they end) | accepted |
 | 0020 | OpenR doors and the parking gate: one Pixel-owned OpenR account, logged in by an admin with the emailed code, kept alive by refreshing and saved in `PIXEL_DATA_DIR`; Pixel decides who opens what | accepted |
 | 0026 | The doorbell's Answer button: `pixel-doorbell:<callId>`, one fixed action (`doorbell.answer`, friend + `doorbell`) through the dispatcher; pixel-phone decides who was first; one accept attempt, no retries | accepted |
+| 0027 | [One Discord connection and one worker per environment](adr/0027-single-instance.md) | proposed |

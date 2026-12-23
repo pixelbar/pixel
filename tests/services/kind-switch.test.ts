@@ -23,6 +23,19 @@ function logs() {
 const make = (logger = silentLogger) => new KindSwitch({ file, logger, switchable: ["door"] });
 
 describe("KindSwitch", () => {
+	it("retiring cancels every unsent action without persisting an emergency stop", () => {
+		const switches = make();
+		switches.set("door", true, "discord:1");
+		const door = switches.signal("door");
+		const light = switches.signal("light");
+		switches.retire();
+		expect(door.aborted).toBe(true);
+		expect(light.aborted).toBe(true);
+		expect(switches.signal("door").aborted).toBe(true);
+		expect(switches.signal("switch").aborted).toBe(true);
+		expect(make().isOn("door")).toBe(true);
+	});
+
 	it("starts with doors off and lights on when nothing has been saved", () => {
 		const switches = make();
 		expect(switches.isOn("door")).toBe(false);

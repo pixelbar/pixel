@@ -17,7 +17,7 @@ export const SENTRY_LOG_LEVELS = ["info", "warn", "error", "fatal"] as const;
  */
 export function isHealthProbe(urlPath: string): boolean {
 	const path = urlPath.split("?")[0] ?? urlPath;
-	return path === "/healthz" || path === "/readyz";
+	return path === "/healthz" || path === "/readyz" || path === "/servingz";
 }
 
 /**

@@ -63,7 +63,7 @@ Admin tasks in Discord are in one private panel, `/admin`. This runbook writes t
 | --- | --- |
 | See when Pixel last started, crashed or stopped, and which version | The announcements channel: a "🟢 Pixel is online" post per run (version, commit, **Where** `local` or `cloud`), edited to "🔴 offline" on shutdown, or marked "⚠️ stopped unexpectedly" after a crash |
 | See if Pixel is up and which version | `/ping` in Discord, or `/admin` (version, **Where** `local` or `cloud`, Node, uptime, access list counts, Discord roles, Home Assistant) |
-| Check readiness from outside | `GET /healthz` (process is up) and `GET /readyz` (200 only while the Discord gateway is connected, otherwise 503), on `HEALTH_PORT` (default 8080) |
+| Check readiness from outside | `GET /healthz` (process is up) and `GET /servingz` (200 only when answering Discord, otherwise 503), on `HEALTH_PORT` (default 8080) |
 | Read the logs | Console, or the file `data/logs/current.log` (JSON lines, about two weeks kept), or **Logs** in Sentry |
 | See what Pixel stores about people | [Privacy notice](privacy.md). Handle a request under [Privacy requests](#privacy-requests) |
 | Set up Home Assistant on a test instance | [`home-assistant.md`](home-assistant.md) |
@@ -280,7 +280,7 @@ just restart dev
 
 That restarts the running revision (`az containerapp revision restart`); it doesn't deploy anything. `just restart prod` does the same for `pixel-prod`.
 
-**See that there is exactly one replica:** `az containerapp replica list -g pixel-dev -n pixel-dev -o table`. If a command is answered twice, stop the extra instance (a laptop, or an old revision). Never raise `max_replicas`. Overlap during a deploy is #11.
+**See that there is exactly one replica:** `az containerapp replica list -g pixel-dev -n pixel-dev -o table`. If a command is answered twice, stop the extra instance (a laptop, or an old revision). Never raise `max_replicas`. See [single-instance handover](#single-instance-handover).
 
 **Home Assistant:** Tailscale sidecar is preferred (`tailscale_enabled = true` plus Key Vault `tailscale-auth-key`). A Nabu Casa URL in `home_assistant_url` plus `home-assistant-token` still works when Tailscale is off. Set both URL and token, or neither. Dev must not point at the real doors.
 
@@ -476,7 +476,7 @@ Every secret lives in the secret store for its environment (a local `.env` for d
 
 1. Discord Developer Portal → the right application (dev or prod!) → **Bot** → **Reset Token**. Copy it once; it isn't shown again.
 2. Put it in the secret store as `DISCORD_TOKEN`.
-3. Restart Pixel. Check `/ping`, and that `/readyz` is 200.
+3. Restart Pixel. Check `/ping`, and that `/servingz` is 200.
 4. You don't need `just register`: the application and its commands haven't changed.
 
 **Rotate the Home Assistant token:**
@@ -581,13 +581,25 @@ The tools that take `dev` or `prod` and load Pixel's config (`just register`, `j
 
 **What is deployed:** `/ping` ("Pixel `<version>` is up") or `/admin`. The version people see is `package.json` (set when a release is cut) plus the git SHA the image was built from (`PIXEL_VERSION`; `just docker-build` and CD set it). `docker ps` shows the image tag if you run it in a container.
 
-**Roll back to the previous version:** start the previous image tag instead (keep the last few tags, and don't prune them). Rolling back is safe for Pixel's own data: `members.yaml` and the other files stay as they are. If the older version doesn't know a capability that is in `members.yaml`, it logs a warning and ignores it. After a rollback that changes which commands exist, run `just register dev` or `just register prod` so Discord matches.
+**Roll back to the previous version:** [check lock compatibility first](#single-instance-handover), then start the previous image tag instead (keep the last few tags, and don't prune them). Rolling back is safe for Pixel's own data: `members.yaml` and the other files stay as they are. If the older version doesn't know a capability that is in `members.yaml`, it logs a warning and ignores it. After a rollback that changes which commands exist, run `just register dev` or `just register prod` so Discord matches.
 
 **After a deploy that adds, removes or renames commands:** a Release registers prod and `just deploy dev` or the Deploy dev workflow registers dev. Otherwise run `just register dev` or `just register prod` against that environment's guild. Topic changes to `/info` need it too.
 
 **Fishbot:** `/fishbot` needs only the existing slash-command permissions; leave privileged intents off. After registration, try `/fishbot say phrase:fish` (public reply: “fish go m00!” addressed to the caller) and `/fishbot say` (private help). The feature has no configuration or saved state. It uses the normal dispatcher rate limits and never listens to ordinary messages. Original replies are retained, including old-school insults; the reference is [sjdiego's Fishbot triggers](https://github.com/sjdiego/fishbot/blob/main/triggers.go). IRC actions render as italics. Channel lookup and the obsolete Outwar URL trigger are omitted.
 
-**Only one instance answers during a deploy** ([ADR 0021](adr/0021-instance-lease.md)). Azure starts the new revision before stopping the old one. The new one writes its ID to `data/instance.lease` once it's connected and answers from then on; the old one logs `instance.lost` ("another instance took over"), stops its background work and disconnects, and says nothing when it's stopped. Seeing `instance.lost` after a deploy or a settings change is normal. It only works for instances sharing the file share, so still never run `just dev` on a cloud environment's token. `instance.lease` is safe to delete.
+### Single-instance handover
+
+**First upgrade or rollback across [ADR 0027](adr/0027-single-instance.md)** — An old image ignores the lock. Stop the Container App in Azure, verify every revision has zero running replicas, then change the image and start it. For prod, coordinate the stop with the maintainer approving the Release image roll. Check the running image before starting. Never use a laptop on the hosted token.
+
+**Routine roll** — Leave the previous worker running. Both revisions must use the same persistent data directory. Expect `instance.waiting` on the replacement, then `shutdown` and `instance.disconnected` on the previous worker, then `instance.claimed`, `discord.ready` and `instance.serving` on the replacement. No waiter sends a goodbye. A cold start goes straight to the claim.
+
+- `/healthz` checks liveness. Keep Azure readiness on `/readyz`. It also passes on a waiter that sees the owner's marker advancing, so Azure can stop that owner.
+- Confirm `/servingz` returns 200 on the new revision or look for `instance.serving` and check `/ping` once. Azure readiness alone cannot confirm a successful login. If startup fails, check access files, the share and Discord errors and roll back to a compatible image.
+- For a dev drill, time each gap from the previous `shutdown` to the next `instance.serving` using app log timestamps. Check the disconnect precedes the claim and only one revision serves each test command. Check for duplicate callbacks and stale offline edits. Use the test guild and avoid physical actions.
+
+**If the lock is stuck** — `instance.lost`, `instance.release_failed` or repeated two-minute waits need investigation. A crash, forced kill or share restore can leave `data/instance.lock` behind. Never delete or restore it while a process could still run. Stop the app, verify zero replicas across all revisions and rule out any other worker using the share. Fix share access first. Only with all workers stopped, remove the stale UUID subdirectory and its empty `instance.lock` parent in Azure Files. Investigate unexpected contents. Start one replica and verify it serves. If an action was interrupted, check its outcome before trying again.
+
+### Azure deployments
 
 **Azure CD ([ADR 0010](adr/0010-ghcr-cd.md), [ADR 0013](adr/0013-release-workflow.md)):**
 
@@ -597,7 +609,7 @@ The tools that take `dev` or `prod` and load Pixel's config (`just register`, `j
 - GHCR: CI uses `GITHUB_TOKEN` (`packages: write` on the publish job only). Local uses `gh`. The package is **public** (no secrets in the image) so Azure can pull.
 - Prod Azure login is GitHub Environment OIDC (`ARM_*` variables on Environment `prod`). `dev` uses local `az`. Terraform plan on PRs uses Environment `dev` / `prod` `ARM_*` and fails closed if they are missing.
 - Neither path applies Terraform. After first create, **dev** apply **ignores** the Pixel container image, so `just tf-apply dev` cannot silently replace the SHA `just deploy dev` pinned. Prod apply sets `container_image`; a later Release roll moves it again. Dev rollback is `az`, not a tfvars bump.
-- Rollback: `az containerapp update -g pixel-dev -n pixel-dev --image ghcr.io/pixelbar/pixel:<previous-sha>` (same for `pixel-prod` with a previous SHA or `:vX.Y.Z`). Confirm one replica: `az containerapp replica list -g pixel-dev -n pixel-dev -o table`. After a rollback that changes commands, `just register dev` or `just register prod` so Discord matches.
+- Rollback between lock-aware versions only: `az containerapp update -g pixel-dev -n pixel-dev --image ghcr.io/pixelbar/pixel:<previous-sha>` (same for `pixel-prod` with a previous SHA or `:vX.Y.Z`). Confirm one replica: `az containerapp replica list -g pixel-dev -n pixel-dev -o table`. After a rollback that changes commands, `just register dev` or `just register prod` so Discord matches.
 - If `pixel-dev` is up, do not start the Mini bot (`just dev`) on the same Pixel Dev token.
 - **Sentry releases:** `just sentry-release` / the CD job / the Release job. Needs secret `SENTRY_AUTH_TOKEN` and variables `SENTRY_ORG`, `SENTRY_PROJECT`. Those jobs **fail closed** if any are missing. The Deploy dev workflow fails closed the same way, after the roll. Local `just sentry-release` still skips so `just deploy dev` can roll without them.
 
@@ -670,6 +682,9 @@ flowchart TD
   img --> sentry[Sentry maps environment prod]
   img --> approve[Environment prod approval]
   approve --> roll[az containerapp update pixel-prod]
+  roll -.-> wait["New revision waits on the share"]
+  wait --> drain["Old worker stops and releases the lock"]
+  drain --> serve["New owner connects and starts jobs"]
   roll --> approve2[Environment prod approval]
   approve2 --> register[Register prod slash commands]
   tag --> pages[VitePress to GitHub Pages]
@@ -686,6 +701,9 @@ flowchart TD
   resolve -->|yes| check[just check on that commit]
   check --> img["GHCR :sha and :dev"]
   img --> roll["Environment dev: az containerapp update pixel-dev"]
+  roll -.-> wait["New revision waits on the share"]
+  wait --> drain["Old worker stops and releases the lock"]
+  drain --> serve["New owner connects and starts jobs"]
   roll --> register[Register dev slash commands]
   roll --> sentry[Sentry maps environment dev]
   human --> note[Never touches pixel-prod]
@@ -723,7 +741,7 @@ Do not run `just bump` on a feature branch unless you are deliberately cutting a
 
 **The bot is offline or doesn't answer**
 
-1. Look at Pixel's latest status post in the announcements channel: "offline" means it was shut down, "stopped unexpectedly" means it crashed (check the logs and Sentry for why), and a missing post for a start you expected means it never got as far as Discord. If Sentry's `pixel-<env>` cron monitor alerted, it tells you when the last good check-in was. `/ping` in Discord. No answer? Check `/readyz` and `/healthz`. 503 on `/readyz` means the process is up but the Discord gateway isn't connected.
+1. Look at Pixel's latest status post in the announcements channel: "offline" means it was shut down, "stopped unexpectedly" means it crashed (check the logs and Sentry for why), and a missing post for a start you expected means it never got as far as Discord. If Sentry's `pixel-<env>` cron monitor alerted, it tells you when the last good check-in was. `/ping` in Discord. No answer? Check `/servingz` and `/healthz`. A 503 on `/servingz` means this process is not answering. [Check the handover](#single-instance-handover).
 2. Look at the logs for the last few minutes (console, `data/logs/current.log` or Sentry Logs). A start-up failure prints `Pixel failed to start:` with the reason (a bad config file, a missing admin list, an invalid token).
 3. Common causes: a bad edit to an access file (`just validate-config`), a reset or expired Discord token (rotate it, restart), Discord itself being down (check Discord's status page, then wait), or the host being out of resources.
 4. Restart it. If it keeps failing, roll back (see [Deploys](#deploys)).
@@ -773,7 +791,7 @@ Sentry gets errors (with the tags `command`, `feature`, `platform`, `tier` and t
 
 **Retention:** the [privacy notice](privacy.md) documents **30 days** for Sentry (same as Azure Log Analytics). 🚧 Apply that in the Sentry project (Settings → Security & Privacy / Data Retention). Terraform does not set Sentry retention.
 
-Errors are always sent (`sampleRate` 1). Traces use `SENTRY_TRACES_SAMPLE_RATE` (default 1: keep them all). Profiles use `SENTRY_PROFILE_SESSION_SAMPLE_RATE` (default 1). `/healthz` and `/readyz` are not traced.
+Errors are always sent (`sampleRate` 1). Traces use `SENTRY_TRACES_SAMPLE_RATE` (default 1: keep them all). Profiles use `SENTRY_PROFILE_SESSION_SAMPLE_RATE` (default 1). `/healthz`, `/readyz` and `/servingz` are not traced.
 
 - **Where alerts go:** 🚧 not decided. Set up alert rules for new issues in prod, and write here who is notified and where (email, Discord channel).
 - **Pixel going quiet:** Pixel checks in with a Sentry cron monitor, `pixel-prod` or `pixel-dev` (Sentry → **Crons**), every 5 minutes while it's connected to Discord. If check-ins stop (a crash, a hang, the host down) or say it's disconnected, the monitor opens an issue within about ten minutes, and closes it by itself when Pixel is back. A laptop `just dev` (`PIXEL_ENV=local`) never checks in, even with a DSN, so stopping it doesn't alert anyone; if Sentry still lists an old `pixel-local` monitor, delete it. In the monitor's settings, set who is alerted. 🚧 Record here who that is.

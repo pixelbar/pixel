@@ -66,8 +66,7 @@ resource "azurerm_container_app" "this" {
 
   template {
     # Discord connects a long-lived gateway. Two replicas answer every command
-    # twice. min=max=1 is a hard constraint, not a default. Overlap during a
-    # revision swap is #11 (stop-then-start). Do not add a database lock.
+    # twice without the shared instance lock (ADR 0027). Keep min=max=1.
     min_replicas                     = 1
     max_replicas                     = 1
     termination_grace_period_seconds = 30
@@ -117,8 +116,8 @@ resource "azurerm_container_app" "this" {
         failure_count_threshold = 3
       }
 
-      # Discord may take a while to connect. Failed readiness does not restart
-      # the replica (liveness does). /readyz is 503 until the gateway is up.
+      # A verified waiter passes /readyz so Azure can stop the old owner.
+      # /servingz would deadlock a Single revision rollout (ADR 0027).
       readiness_probe {
         transport               = "HTTP"
         port                    = 8080
@@ -263,6 +262,7 @@ resource "azurerm_container_app" "managed" {
   }
 
   template {
+    # Keep one replica. The instance lock covers revision swaps (ADR 0027).
     min_replicas                     = 1
     max_replicas                     = 1
     termination_grace_period_seconds = 30

@@ -343,6 +343,20 @@ describe("reading and calling", () => {
 		});
 	});
 
+	it("refuses a physical request after losing ownership, even on a connected socket", async () => {
+		const server = await fake();
+		let active = true;
+		const backend = backendFor(server, TOKEN, server.url, { isActive: () => active });
+		await backend.settled;
+		active = false;
+		await expect(
+			backend.callService({ domain: "lock", service: "unlock", entityId: "lock.example" }),
+		).rejects.toBeInstanceOf(HomeUnavailableError);
+		active = true;
+		await backend.getStates([]);
+		expect(server.calls).toEqual([]);
+	});
+
 	it("sends exactly the service, entity and data it was given, once", async () => {
 		const server = await fake();
 		const backend = backendFor(server);
