@@ -17,6 +17,10 @@ Until 1.0.0, releases stay on 0.x: `Added` bumps minor, `Fixed`/`Changed` (and t
 
 - **`/food` panel header** is titled **🛒 Food** instead of **🛒 Food Wishlist**, so it is distinct from the **Wishlist** list heading below (#253, Sentry PIXEL-2Q).
 
+### Fixed
+
+- **`/food` Report out of stock** no longer says the wishlist is empty when there are no wishlist shortcuts to pick from. The empty state now reads that there are no wishlist items to pick from and to type the name of what has run out, so it is not mistaken for an empty out-of-stock list (#249, Sentry PIXEL-2M).
+
 ### Security
 
 - Update vulnerable dependencies in Pixel and the documentation site.

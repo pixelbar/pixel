@@ -915,10 +915,13 @@ describe("pick panels and edge cases", () => {
 	});
 
 	it("out-of-stock pick with an empty wishlist still offers free text", async () => {
-		const { act } = setup();
-		const result = await act("food.out-of-stock-pick", {}, alice);
+		const { act, wishlist } = setup();
+		wishlist.reportOutOfStock("Milk", { ref: actorRef(alice), name: "Alice" }, NOW);
+		expect(wishlist.outOfStock()).toHaveLength(1);
+		const result = await act("food.out-of-stock-pick", {}, bob);
 		if (!("reply" in result)) throw new Error("Expected reply");
-		expect(main(result.reply)).toContain("Nothing is on the wishlist yet");
+		expect(main(result.reply)).toContain("No wishlist items to pick from");
+		expect(main(result.reply)).not.toContain("Nothing is on the wishlist yet");
 		expect(labels(result.reply)).toContain("Something else…");
 	});
 

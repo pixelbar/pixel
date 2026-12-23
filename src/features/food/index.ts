@@ -949,7 +949,7 @@ export function createFoodFeature(deps: FoodDeps): Feature {
 						...(notice ? [notice, ""] : []),
 						all.length > 0
 							? "Pick a wishlist item that has run out, or type a different name."
-							: "Nothing is on the wishlist yet. Type the name of what has run out.",
+							: "No wishlist items to pick from. Type the name of what has run out.",
 						...(pages > 1 ? [`Page ${current + 1} of ${pages}.`] : []),
 					].join("\n"),
 					accent: "brand",
