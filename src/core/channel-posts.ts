@@ -96,6 +96,8 @@ export type PostOptions = {
 export type ChannelCheck = { ok: true; name: string } | { ok: false; problem: string };
 
 export type ChannelPoster = {
+	/** Current destinations this actor can see, independent of Pixel's posting permissions. */
+	visibleChannels(actorRef: string): Promise<ReadonlySet<string>>;
 	/** Whether Pixel can make this kind of post in the channel. */
 	check(channelId: string, post: ChannelPost): Promise<ChannelCheck>;
 	post(channelId: string, post: ChannelPost, options?: PostOptions): Promise<PostedMessage>;
@@ -125,6 +127,15 @@ export class ChannelPosts {
 
 	get ready(): boolean {
 		return this.#poster !== undefined;
+	}
+
+	/** One snapshot per interaction. Never reuse an earlier answer after a failed lookup. */
+	async visibleChannels(actorRef: string): Promise<ReadonlySet<string> | undefined> {
+		try {
+			return await this.#poster?.visibleChannels(actorRef);
+		} catch {
+			return undefined;
+		}
 	}
 
 	check(channelId: string, post: ChannelPost): Promise<ChannelCheck> {

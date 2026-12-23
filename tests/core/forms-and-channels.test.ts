@@ -452,6 +452,7 @@ describe("ChannelPosts", () => {
 		const posts = new ChannelPosts();
 		expect(posts.ready).toBe(false);
 		const poster = {
+			visibleChannels: vi.fn(async () => new Set(["1"])),
 			check: vi.fn(async () => ({ ok: true as const, name: "g" })),
 			post: vi.fn(async () => ({ url: "https://example.test/m/1", messageId: "1" })),
 			postAttendance: vi.fn(async () => ({ url: "https://example.test/m/2", messageId: "2" })),
@@ -461,6 +462,10 @@ describe("ChannelPosts", () => {
 		};
 		posts.use(poster);
 		expect(posts.ready).toBe(true);
+		expect(await posts.visibleChannels("discord:123")).toEqual(new Set(["1"]));
+		expect(poster.visibleChannels).toHaveBeenCalledWith("discord:123");
+		poster.visibleChannels.mockRejectedValueOnce(new Error("offline"));
+		expect(await posts.visibleChannels("discord:123")).toBeUndefined();
 		const post = { kind: "message" as const, text: "hi" };
 		expect(await posts.check("1", post)).toEqual({ ok: true, name: "g" });
 		expect(await posts.post("1", post)).toEqual({
@@ -479,8 +484,9 @@ describe("ChannelPosts", () => {
 		expect(poster.editAttendance).toHaveBeenCalledWith("1", "2", message);
 	});
 
-	it("says posting isn't available before then", () => {
+	it("says posting isn't available before then", async () => {
 		const posts = new ChannelPosts();
+		expect(await posts.visibleChannels("discord:123")).toBeUndefined();
 		const post = { kind: "message" as const, text: "hi" };
 		expect(() => posts.check("1", post)).toThrow(ChannelPostsUnavailableError);
 		expect(() => posts.post("1", post)).toThrow(POSTS_UNAVAILABLE);

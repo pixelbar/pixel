@@ -97,7 +97,9 @@ For anything hard to undo (evicting someone, deleting a schedule, revoking a cap
 
 ### Pick from a list
 
-A private reply with a String Select of what the person may act on, then buttons for what to do with it. For example, `/schedule` shows every schedule in a select. Choosing one edits the message to show it, with **Edit**, **Pause** or **Resume**, and **Delete** buttons for its owner.
+Use a private String Select and show buttons for what the person can do with the item they pick. For example, `/schedule` counts and lists a schedule only when the caller can see the post channel and any reminder and results channels. Selecting one checks again before showing the preview. Only the owner gets **Edit**, **Pause** or **Resume**, and **Delete**.
+
+If a destination disappears or Pixel cannot check access, replace the preview with a generic private message. **Delete an unavailable schedule…** lets the owner select by ID and creation time and confirm deletion without seeing the title, content or channels.
 
 - Up to 25 options. If a list can grow past 25, use autocomplete on the command, or page it, and say so. Never cut a list off without saying.
 - A select's value is a key Pixel looks up again on the click (a schedule's ID). Don't put the thing itself in the value.
@@ -179,7 +181,7 @@ These turn the [root `AGENTS.md`](../AGENTS.md) rules into rules for components.
 4. **The `custom_id` is public and untrusted.** Anyone who can see the message can read it, and a modified client can send any string. Never put secrets, tokens, codes or personal data in it, including names and other people's IDs on a public message. Parse it with an exact regular expression, and refuse anything that doesn't match, has expired or belongs to someone else.
 5. **Select values and submitted fields are untrusted.** Validate every value as the command would validate a typed option. A suggestion or option list is a convenience, never validation: autocomplete has the same rule.
 6. **A User Select gives an immutable ID.** Act on the ID it returns, never on a name in `resolved`. A Channel Select must give the handler the same `ResolvedChannel` (with what the caller may do there) as a `channel` option. If Discord didn't send the permissions, refuse.
-7. **Show only what the clicker may use.** Options, buttons and prefilled values come from the same checks as the command: `visibleDevices`, `actionableDevices`, the caller's own schedules, and so on. Anything shown by mistake is refused when clicked.
+7. **Show only what the clicker may use.** Options, buttons and prefilled values come from the same checks as the command: `visibleDevices`, `actionableDevices`, visible schedules for previews and the caller's own schedules for changes. Anything shown by mistake is refused when clicked.
 8. **One click, one action.** Physical actions (doors, the gate, Home Assistant) are never retried or queued. Remove or disable the buttons in the same response, and let the existing one-at-a-time locks refuse a second click. Check the `KindSwitch` before acting, as the commands do.
 9. **Text stays safe.** User-authored text is interpolated, then `escapeMarkdown`'d, before it goes in a Text Display, a label or an option, as it would in a reply. Mentions are always disabled.
 10. **Log the action, not the input.** Log the command path, the actor (`actorLogFields()`) and the outcome. Don't log a `custom_id`'s arguments, select values or anything typed in a modal, unless an ADR says so.
@@ -264,7 +266,7 @@ Every command with options that conflicted, or a flow split across several comma
 
 | Command | Where | Shows |
 | --- | --- | --- |
-| `/schedule` | `src/features/schedules/index.ts` | A list in a menu, a form and a draft, then a schedule's own panel |
+| `/schedule` | `src/features/schedules/index.ts` | A menu of visible schedules, a form and a draft, then a schedule's own panel |
 | `/park` | `src/features/parking/index.ts` | Buttons for how long, then your spot with the gate, staying longer and leaving |
 | `/ha` | `src/features/home/index.ts` | A list in a menu, then a device with a button per action |
 | `/admin` | `src/features/admin/panel.ts` | A status page with a menu of sections, each running the operations the old subcommands ran |

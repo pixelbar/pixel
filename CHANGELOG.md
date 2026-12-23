@@ -33,6 +33,7 @@ Until 1.0.0, releases stay on 0.x: `Added` bumps minor, `Fixed`/`Changed` (and t
 
 ### Security
 
+- **`/schedule`** only lists, counts and previews posts when you can see every destination, including reminder and results channels. If you lose channel access, you can still delete your own schedule without a preview (#265).
 - Update vulnerable dependencies in Pixel and the documentation site.
 
 ## [0.29.0] - 2026-12-17

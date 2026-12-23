@@ -1,4 +1,4 @@
-import { type Client, PermissionFlagsBits, PermissionsBitField } from "discord.js";
+import { ChannelType, type Client, PermissionFlagsBits, PermissionsBitField } from "discord.js";
 import { describe, expect, it, vi } from "vitest";
 import {
 	createDiscordPoster,
@@ -48,6 +48,39 @@ const PINGS_ALL = { parse: ["everyone", "roles", "users"], repliedUser: false };
 const NOBODY = { parse: [], repliedUser: false };
 
 describe("the Discord poster", () => {
+	it("refreshes the clicker's View Channel permission in this guild for each preview", async () => {
+		const member = { id: CREATOR };
+		const permissionsFor = vi.fn((who: unknown) =>
+			who === member ? new PermissionsBitField([ViewChannel]) : null,
+		);
+		const channel = { guildId: GUILD, id: CHANNEL, type: ChannelType.GuildText, permissionsFor };
+		const channels = [
+			channel,
+			null,
+			{ ...channel, id: "news", type: ChannelType.GuildAnnouncement },
+			{ ...channel, id: "foreign", guildId: "another" },
+			{ ...channel, id: "category", type: ChannelType.GuildCategory },
+			{ ...channel, id: "denied", permissionsFor: () => new PermissionsBitField([SendMessages]) },
+			{ ...channel, id: "unknown", permissionsFor: () => null },
+		];
+		const guild = {
+			members: { fetch: vi.fn(async () => member) },
+			channels: { fetch: vi.fn(async () => channels) },
+		};
+		const fetchGuild = vi.fn(async () => guild);
+		const client = { guilds: { fetch: fetchGuild } } as unknown as Client<true>;
+		const poster = createDiscordPoster(client, GUILD);
+		expect(await poster.visibleChannels(`other:${CREATOR}`)).toEqual(new Set());
+		expect(fetchGuild).not.toHaveBeenCalled();
+		expect(await poster.visibleChannels(`discord:${CREATOR}`)).toEqual(new Set([CHANNEL, "news"]));
+		expect(fetchGuild).toHaveBeenCalledWith(expect.objectContaining({ guild: GUILD, force: true }));
+		expect(guild.members.fetch).toHaveBeenCalledWith({ user: CREATOR, force: true });
+		permissionsFor.mockReturnValue(null);
+		expect(await poster.visibleChannels(`discord:${CREATOR}`)).toEqual(new Set());
+		expect(guild.channels.fetch).toHaveBeenCalledTimes(2);
+		expect(guild.members.fetch).toHaveBeenCalledTimes(2);
+	});
+
 	it("pings who a scheduled message mentions, when its creator could", async () => {
 		const creator = new PermissionsBitField([ViewChannel, SendMessages, MentionEveryone]);
 		const { client, sent } = fakeClient(creator);
