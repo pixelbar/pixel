@@ -9,7 +9,7 @@ resource "azurerm_user_assigned_identity" "github" {
   name                = "${var.prefix}-github-${each.key}"
   resource_group_name = azurerm_resource_group.bootstrap.name
   location            = azurerm_resource_group.bootstrap.location
-  tags                = merge(local.tags, { env = each.key })
+  tags                = merge(local.tags, { env = trimsuffix(each.key, "-plan") }, endswith(each.key, "-plan") ? { access = "plan" } : {})
 }
 
 resource "azurerm_federated_identity_credential" "github" {
@@ -60,4 +60,25 @@ resource "azurerm_role_assignment" "github_plan_env" {
   role_definition_name             = "Reader"
   principal_id                     = azurerm_user_assigned_identity.github["${each.key}-plan"].principal_id
   skip_service_principal_aad_check = true
+}
+
+# Adopt the existing prod planner without replacing its identity or trust.
+moved {
+  from = azurerm_user_assigned_identity.github_prod_plan
+  to   = azurerm_user_assigned_identity.github["prod-plan"]
+}
+
+moved {
+  from = azurerm_federated_identity_credential.github_prod_plan
+  to   = azurerm_federated_identity_credential.github["prod-plan"]
+}
+
+moved {
+  from = azurerm_role_assignment.github_prod_plan_env
+  to   = azurerm_role_assignment.github_plan_env["prod"]
+}
+
+moved {
+  from = azurerm_role_assignment.github_prod_plan_state
+  to   = azurerm_role_assignment.github_plan_state["prod"]
 }

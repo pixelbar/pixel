@@ -30,13 +30,9 @@ Deployment identities keep Contributor on their own resource group and lose stat
 
 ## Existing installations
 
-Check the remote bootstrap state privately before applying. If a plan identity already exists outside Terraform, import it and its matching resources by Azure resource ID. For the existing prod planner, confirm the following addresses. Never import an object twice. If already tracked at another address, reconcile the address first.
+The `moved` blocks in `identity.tf` adopt the existing prod planner, its federated credential and its two role assignments from their `github_prod_plan*` addresses. No manual import or state edits are needed for this migration.
 
-- `azurerm_user_assigned_identity.github["prod-plan"]`
-- `azurerm_federated_identity_credential.github["prod-plan"]`
-- `azurerm_role_assignment.github_plan_env["prod"]` for the group Reader grant
-
-The existing state Reader assignment cannot lock. Once protected, create the scoped Contributor grant through `github_plan_state` and retire the redundant Reader assignment with its owner. Check that the only obsolete bootstrap grants removed are `github_state["dev"]` and `github_state["prod"]` on the deployment principals. Stop if the plan would replace deployment identities, state storage or any unrelated resources. Keep all import IDs and plan output private.
+Review the bootstrap plan privately. Expect a new dev planner, its credential and two grants. The prod planner keeps its identity and gets an updated access tag. Its container role changes from Storage Blob Data Reader to Storage Blob Data Contributor for locking. The two old `github_state` grants on deployment identities are removed. Stop if the plan would replace an identity, federated credential or state storage, or change unrelated resources.
 
 ## Apply
 
