@@ -95,7 +95,7 @@ const MAX_EMBEDS = 10;
 export type FoodDeps = {
 	wishlist: FoodWishlistStore;
 	poster?: Pick<ChannelPosts, "post">;
-	/** Optional channel ID for wishlist additions, out-of-stock reports and member clears. Read fresh each alert. */
+	/** Optional channel ID for wishlist adds/removes, out-of-stock reports and empties. Read fresh each alert. */
 	alertChannelId?: () => string | undefined;
 	logger: Logger;
 	now?: () => Date;
@@ -226,6 +226,28 @@ function clearKey(kind: ClearKind, id: string): string {
 function encodeConfirmToken(option: { kind: ClearKind; id: string; version?: string }): string {
 	const key = clearKey(option.kind, option.id);
 	return option.kind === "stock" && option.version ? `${key}@${option.version}` : key;
+}
+
+/** Short hash of the list an empty confirmation was shown for. */
+function listSnapshot(kind: "wishlist" | "stock", lines: readonly string[]): string {
+	const digest = createHash("sha256")
+		.update(`${kind}\n${[...lines].sort().join("\n")}`, "utf8")
+		.digest("base64url");
+	return digest.slice(0, CLEAR_KEY_LEN);
+}
+
+function wishlistSnapshot(items: readonly WishlistItem[]): string {
+	return listSnapshot(
+		"wishlist",
+		items.map((item) => item.id),
+	);
+}
+
+function outOfStockSnapshot(items: readonly OutOfStockItem[]): string {
+	return listSnapshot(
+		"stock",
+		items.map((item) => `${normalizeItemName(item.name)}@${item.reportedAt.getTime()}`),
+	);
 }
 
 function parsePickKeys(raw: string): string[] {
@@ -377,6 +399,13 @@ const pageArg: CommandOption = {
 	name: "page",
 	description: "Which page",
 	type: "integer",
+};
+
+const snapshotArg: CommandOption = {
+	name: "snapshot",
+	description: "List snapshot this confirmation was shown for",
+	type: "string",
+	required: true,
 };
 
 export function createFoodFeature(deps: FoodDeps): Feature {
@@ -569,13 +598,14 @@ export function createFoodFeature(deps: FoodDeps): Feature {
 			"added an item to the food wishlist",
 		);
 		const name = escapeMarkdown(item.name);
+		const who = escapeMarkdown(principal.displayName);
 		const notices = [`✅ Added **${name}** to the wishlist.`];
 		const alertChannelId = deps.alertChannelId?.();
 		if (deps.poster && alertChannelId) {
 			try {
 				await deps.poster.post(alertChannelId, {
 					kind: "message",
-					text: `**${name}** was added to the food wishlist.`,
+					text: `**${name}** was added to the food wishlist by ${who}.`,
 				});
 			} catch {
 				logger.warn(
@@ -1101,56 +1131,74 @@ export function createFoodFeature(deps: FoodDeps): Feature {
 		};
 	}
 
-	function emptyWishlistConfirmPanel(principal: Principal): Reply {
+	function emptyWishlistConfirmPanel(principal: Principal, notice?: string): Reply {
 		if (!isAdmin(principal)) {
 			throw new UserFacingError("Only admins can empty the wishlist.");
 		}
 
-		const count = deps.wishlist.wishlist().length;
+		const items = deps.wishlist.wishlist();
+		const count = items.length;
 		if (count === 0) {
-			return adminWishlistPanel(principal, "The wishlist is already empty.");
+			return adminWishlistPanel(principal, notice ?? "The wishlist is already empty.");
 		}
 
 		return {
 			embeds: [
 				{
 					title: "🛒 Empty wishlist",
-					description: `This will remove all ${count} item${count === 1 ? "" : "s"} from the wishlist. **This cannot be undone.**`,
+					description: [
+						...(notice ? [notice, ""] : []),
+						`This will remove all ${count} item${count === 1 ? "" : "s"} from the wishlist. **This cannot be undone.**`,
+					].join("\n"),
 					accent: "negative",
 				},
 			],
 			private: true,
 			controls: [
 				[
-					button("Yes, empty the wishlist", ACTIONS.emptyWishlist, {}, "danger"),
+					button(
+						"Yes, empty the wishlist",
+						ACTIONS.emptyWishlist,
+						{ snapshot: wishlistSnapshot(items) },
+						"danger",
+					),
 					button("Cancel", ACTIONS.adminWishlist),
 				],
 			],
 		};
 	}
 
-	function emptyOutOfStockConfirmPanel(principal: Principal): Reply {
+	function emptyOutOfStockConfirmPanel(principal: Principal, notice?: string): Reply {
 		if (!isAdmin(principal)) {
 			throw new UserFacingError("Only admins can empty the out-of-stock list.");
 		}
 
-		const count = deps.wishlist.outOfStock().length;
+		const items = deps.wishlist.outOfStock();
+		const count = items.length;
 		if (count === 0) {
-			return adminOutOfStockPanel(principal, "The out-of-stock list is already empty.");
+			return adminOutOfStockPanel(principal, notice ?? "The out-of-stock list is already empty.");
 		}
 
 		return {
 			embeds: [
 				{
 					title: "🛒 Empty out-of-stock list",
-					description: `This will remove all ${count} item${count === 1 ? "" : "s"} from the out-of-stock list. **This cannot be undone.**`,
+					description: [
+						...(notice ? [notice, ""] : []),
+						`This will remove all ${count} item${count === 1 ? "" : "s"} from the out-of-stock list. **This cannot be undone.**`,
+					].join("\n"),
 					accent: "negative",
 				},
 			],
 			private: true,
 			controls: [
 				[
-					button("Yes, empty out-of-stock", ACTIONS.emptyOutOfStock, {}, "danger"),
+					button(
+						"Yes, empty out-of-stock",
+						ACTIONS.emptyOutOfStock,
+						{ snapshot: outOfStockSnapshot(items) },
+						"danger",
+					),
 					button("Cancel", ACTIONS.adminOutOfStock),
 				],
 			],
@@ -1512,11 +1560,30 @@ export function createFoodFeature(deps: FoodDeps): Feature {
 				"removed an item from the food wishlist (admin)",
 			);
 
-			return {
-				reply: await onPanel(ctx.principal, () => [
-					`✅ Removed **${escapeMarkdown(existing.name)}** from the wishlist.`,
-				]),
-			};
+			const name = escapeMarkdown(existing.name);
+			const who = escapeMarkdown(ctx.principal.displayName);
+			const notices = [`✅ Removed **${name}** from the wishlist.`];
+			const alertChannelId = deps.alertChannelId?.();
+			if (deps.poster && alertChannelId) {
+				try {
+					await deps.poster.post(alertChannelId, {
+						kind: "message",
+						text: `**${name}** was removed from the wishlist by ${who}.`,
+					});
+				} catch {
+					ctx.logger.warn(
+						{
+							event: "food.remove_alert_failed",
+							channelId: alertChannelId,
+							...actorLogFields(ctx.principal),
+						},
+						"could not post a food remove notification",
+					);
+					notices.push("Pixel couldn't post the channel notification.");
+				}
+			}
+
+			return { reply: await onPanel(ctx.principal, () => notices) };
 		}),
 
 		action(ACTIONS.outOfStockPick, [pageArg], (ctx) => ({
@@ -1615,23 +1682,52 @@ export function createFoodFeature(deps: FoodDeps): Feature {
 				"cleared an item from out of stock (admin)",
 			);
 
-			return {
-				reply: await onPanel(ctx.principal, () => [
-					`✅ Cleared **${escapeMarkdown(existing.name)}** from the out-of-stock list.`,
-				]),
-			};
+			const name = escapeMarkdown(existing.name);
+			const who = escapeMarkdown(ctx.principal.displayName);
+			const notices = [`✅ Cleared **${name}** from the out-of-stock list.`];
+			const alertChannelId = deps.alertChannelId?.();
+			if (deps.poster && alertChannelId) {
+				try {
+					await deps.poster.post(alertChannelId, {
+						kind: "message",
+						text: `**${name}** was cleared from out of stock by ${who}.`,
+					});
+				} catch {
+					ctx.logger.warn(
+						{
+							event: "food.clear_alert_failed",
+							channelId: alertChannelId,
+							...actorLogFields(ctx.principal),
+						},
+						"could not post a food clear notification",
+					);
+					notices.push("Pixel couldn't post the channel notification.");
+				}
+			}
+
+			return { reply: await onPanel(ctx.principal, () => notices) };
 		}),
 
 		action(ACTIONS.emptyWishlistConfirm, [], (ctx) => ({
 			reply: emptyWishlistConfirmPanel(ctx.principal),
 		})),
 
-		action(ACTIONS.emptyWishlist, [], async (ctx) => {
+		action(ACTIONS.emptyWishlist, [snapshotArg], async (ctx) => {
 			if (!isAdmin(ctx.principal)) {
 				throw new UserFacingError("Only admins can empty the wishlist.");
 			}
 
 			usable();
+			const snapshot = String(ctx.args.snapshot || "");
+			if (snapshot !== wishlistSnapshot(deps.wishlist.wishlist())) {
+				return {
+					reply: emptyWishlistConfirmPanel(
+						ctx.principal,
+						"The wishlist changed. Confirm emptying it again.",
+					),
+				};
+			}
+
 			const count = deps.wishlist.wishlist().length;
 			const emptied = deps.wishlist.emptyWishlist();
 
@@ -1648,23 +1744,51 @@ export function createFoodFeature(deps: FoodDeps): Feature {
 				"emptied the wishlist (admin)",
 			);
 
-			return {
-				reply: await onPanel(ctx.principal, () => [
-					`✅ Emptied the wishlist (removed ${count} item${count === 1 ? "" : "s"}).`,
-				]),
-			};
+			const who = escapeMarkdown(ctx.principal.displayName);
+			const notices = [`✅ Emptied the wishlist (removed ${count} item${count === 1 ? "" : "s"}).`];
+			const alertChannelId = deps.alertChannelId?.();
+			if (deps.poster && alertChannelId) {
+				try {
+					await deps.poster.post(alertChannelId, {
+						kind: "message",
+						text: `The wishlist was emptied by ${who}.`,
+					});
+				} catch {
+					ctx.logger.warn(
+						{
+							event: "food.empty_alert_failed",
+							channelId: alertChannelId,
+							...actorLogFields(ctx.principal),
+						},
+						"could not post a food empty notification",
+					);
+					notices.push("Pixel couldn't post the channel notification.");
+				}
+			}
+
+			return { reply: await onPanel(ctx.principal, () => notices) };
 		}),
 
 		action(ACTIONS.emptyOutOfStockConfirm, [], (ctx) => ({
 			reply: emptyOutOfStockConfirmPanel(ctx.principal),
 		})),
 
-		action(ACTIONS.emptyOutOfStock, [], async (ctx) => {
+		action(ACTIONS.emptyOutOfStock, [snapshotArg], async (ctx) => {
 			if (!isAdmin(ctx.principal)) {
 				throw new UserFacingError("Only admins can empty the out-of-stock list.");
 			}
 
 			usable();
+			const snapshot = String(ctx.args.snapshot || "");
+			if (snapshot !== outOfStockSnapshot(deps.wishlist.outOfStock())) {
+				return {
+					reply: emptyOutOfStockConfirmPanel(
+						ctx.principal,
+						"The out-of-stock list changed. Confirm emptying it again.",
+					),
+				};
+			}
+
 			const count = deps.wishlist.outOfStock().length;
 			const emptied = deps.wishlist.emptyOutOfStock();
 
@@ -1683,11 +1807,31 @@ export function createFoodFeature(deps: FoodDeps): Feature {
 				"emptied the out-of-stock list (admin)",
 			);
 
-			return {
-				reply: await onPanel(ctx.principal, () => [
-					`✅ Emptied the out-of-stock list (removed ${count} item${count === 1 ? "" : "s"}).`,
-				]),
-			};
+			const who = escapeMarkdown(ctx.principal.displayName);
+			const notices = [
+				`✅ Emptied the out-of-stock list (removed ${count} item${count === 1 ? "" : "s"}).`,
+			];
+			const alertChannelId = deps.alertChannelId?.();
+			if (deps.poster && alertChannelId) {
+				try {
+					await deps.poster.post(alertChannelId, {
+						kind: "message",
+						text: `The out-of-stock list was emptied by ${who}.`,
+					});
+				} catch {
+					ctx.logger.warn(
+						{
+							event: "food.empty_alert_failed",
+							channelId: alertChannelId,
+							...actorLogFields(ctx.principal),
+						},
+						"could not post a food empty notification",
+					);
+					notices.push("Pixel couldn't post the channel notification.");
+				}
+			}
+
+			return { reply: await onPanel(ctx.principal, () => notices) };
 		}),
 
 		action(ACTIONS.commentsPick, [pageArg], (ctx) => ({

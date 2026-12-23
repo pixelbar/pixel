@@ -911,7 +911,8 @@ export function createAdminPanel(deps: AdminPanelDeps): {
 							{
 								label: "Food alerts",
 								value: "foodAlert",
-								description: "New wishlist items and out-of-stock reports (admin-only channel)",
+								description:
+									"Wishlist and stock changes, including who made them (admin-only channel)",
 							},
 						],
 					},
