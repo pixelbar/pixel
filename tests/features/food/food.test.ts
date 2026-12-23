@@ -757,7 +757,7 @@ describe("pick panels and edge cases", () => {
 		const { act } = setup();
 		const result = await act("food.home", {}, alice);
 		if (!("reply" in result)) throw new Error("Expected reply");
-		expect(result.reply.embeds?.[0]?.title).toContain("Food Wishlist");
+		expect(result.reply.embeds?.[0]?.title).toBe("🛒 Food");
 	});
 
 	it("opens the add form", async () => {

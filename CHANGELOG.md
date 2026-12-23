@@ -13,6 +13,10 @@ Until 1.0.0, releases stay on 0.x: `Added` bumps minor, `Fixed`/`Changed` (and t
 
 - **`/food` members can clear their own items** (#238, Sentry PIXEL-2A, PIXEL-2R). **Clear my items…** (replaces **Remove my request**) opens a multi-select of that member's wishlist requests and out-of-stock reports, asks for confirmation, then clears only what they picked. The same name on both lists appears as two options. Food alerts get a post for each clear. Admins keep **Admin tools… → Out of stock…** for clearing any item or emptying the list. Duplicate out-of-stock reports still keep only the first reporter, so only that person (or an admin) can clear it.
 
+### Changed
+
+- **`/food` panel header** is titled **🛒 Food** instead of **🛒 Food Wishlist**, so it is distinct from the **Wishlist** list heading below (#253, Sentry PIXEL-2Q).
+
 ### Security
 
 - Update vulnerable dependencies in Pixel and the documentation site.
