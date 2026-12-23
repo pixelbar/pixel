@@ -79,6 +79,7 @@ describe("revision handover", () => {
 					});
 					deps.channelPosts.use({
 						post,
+						visibleChannels: async () => new Set([IDS.guest]),
 						check: vi.fn(),
 						postAttendance: vi.fn(),
 						editAttendance: vi.fn(),
