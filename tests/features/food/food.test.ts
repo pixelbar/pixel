@@ -16,7 +16,7 @@ const alice = principal("member", { userId: IDS.member, displayName: "Alice" }, 
 const bob = principal("member", { userId: IDS.friend, displayName: "Bob" }, ["food-wishlist"]);
 const admin = principal("admin", { userId: IDS.admin, displayName: "Admin" }, ["food-wishlist"]);
 
-function setup(options: { alertChannelId?: string } = {}) {
+function setup(options: { alertChannelId?: string; now?: () => Date } = {}) {
 	const wishlist = new FoodWishlistStore({ logger: silentLogger });
 	const poster = {
 		post: vi.fn(async () => ({ url: "http://example.com/msg/1", messageId: "1" })),
@@ -26,7 +26,7 @@ function setup(options: { alertChannelId?: string } = {}) {
 		poster,
 		alertChannelId: options.alertChannelId ? () => options.alertChannelId : undefined,
 		logger: silentLogger,
-		now: () => NOW,
+		now: options.now ?? (() => NOW),
 	});
 	const food = plain(feature.commands?.[0]);
 
@@ -65,6 +65,31 @@ const select = (reply: Reply, placeholder: string) => {
 	if (!found) throw new Error(`no select ${placeholder}`);
 	return found;
 };
+const replyOf = (result: { reply?: Reply } | Reply): Reply => {
+	if ("reply" in result && result.reply) return result.reply;
+	if ("embeds" in result) return result;
+	throw new Error("Expected reply");
+};
+const pickKeys = async (
+	act: (action: string, args: Args, who: Principal) => unknown,
+	who: Principal,
+) => {
+	const reply = replyOf((await act("food.clear-mine-pick", {}, who)) as { reply?: Reply });
+	return select(reply, "What item would you like to clear").options;
+};
+const confirmTokens = async (
+	act: (action: string, args: Args, who: Principal) => unknown,
+	who: Principal,
+	keys: string,
+) => {
+	const reply = replyOf((await act("food.clear-mine", { items: keys }, who)) as { reply?: Reply });
+	const yes = controlsOf(reply).find(
+		(c): c is Extract<Control, { kind: "button" }> =>
+			c.kind === "button" && c.label === "Yes, clear them",
+	);
+	if (!yes) throw new Error("no confirm button");
+	return { reply, items: String(yes.call.args?.items ?? "") };
+};
 
 describe("/food", () => {
 	it("declares the capability", () => {
@@ -92,7 +117,7 @@ describe("/food", () => {
 
 		expect(labels(reply)).toEqual([
 			"Add new item",
-			"Remove my request",
+			"Clear my items…",
 			"Report out of stock",
 			"Refresh",
 		]);
@@ -115,7 +140,7 @@ describe("/food", () => {
 
 		expect(labels(reply)).toEqual([
 			"Add new item",
-			"Remove my request",
+			"Clear my items…",
 			"Report out of stock",
 			"Admin tools…",
 			"Refresh",
@@ -316,24 +341,54 @@ describe("food.join", () => {
 	});
 });
 
-describe("food.remove", () => {
-	it("opens a select of the caller's requests", async () => {
+describe("food.clear-mine", () => {
+	it("opens a multi-select of the caller's wishlist and out-of-stock items", async () => {
 		const { act, wishlist } = setup();
 		wishlist.request("Club-Mate", { ref: actorRef(alice), name: "Alice" });
 		wishlist.request("Stroopwafels", { ref: actorRef(bob), name: "Bob" });
-		const result = await act("food.remove-pick", {}, alice);
+		wishlist.reportOutOfStock("Diet Coke", { ref: actorRef(alice), name: "Alice" }, NOW);
+		wishlist.reportOutOfStock("Cola", { ref: actorRef(bob), name: "Bob" }, NOW);
+		const result = await act("food.clear-mine-pick", {}, alice);
 
 		if (!("reply" in result)) throw new Error("Expected reply");
-		expect(result.reply.embeds?.[0]?.title).toContain("Remove my request");
-		expect(
-			select(result.reply, "Choose your request to remove…").options.map((o) => o.value),
-		).toEqual(["club-mate"]);
+		expect(result.reply.embeds?.[0]?.title).toContain("Clear my items");
+		const menu = select(result.reply, "What item would you like to clear");
+		expect(menu.min).toBe(1);
+		expect(menu.max).toBe(2);
+		expect(menu.options.map((o) => o.label)).toEqual(["Club-Mate", "Diet Coke"]);
+		expect(menu.options.every((o) => !o.value.includes(","))).toBe(true);
 	});
 
-	it("removes the user's request", async () => {
+	it("lists the same name twice when it is on both lists", async () => {
 		const { act, wishlist } = setup();
 		wishlist.request("Club-Mate", { ref: actorRef(alice), name: "Alice" });
-		const result = await act("food.remove", { item: "club-mate" }, alice);
+		wishlist.reportOutOfStock("Club-Mate", { ref: actorRef(alice), name: "Alice" }, NOW);
+		const result = await act("food.clear-mine-pick", {}, alice);
+
+		if (!("reply" in result)) throw new Error("Expected reply");
+		expect(
+			select(result.reply, "What item would you like to clear").options.map((o) => o.description),
+		).toEqual(["Out of stock report", "Wishlist · removes the item (you're the last)"]);
+	});
+
+	it("asks for confirmation before clearing", async () => {
+		const { act, wishlist } = setup();
+		wishlist.request("Club-Mate", { ref: actorRef(alice), name: "Alice" });
+		const keys = (await pickKeys(act, alice)).map((o) => o.value).join(", ");
+		const confirm = await act("food.clear-mine", { items: keys }, alice);
+
+		if (!("reply" in confirm)) throw new Error("Expected reply");
+		expect(main(confirm.reply)).toContain("Clear 1 item");
+		expect(labels(confirm.reply)).toEqual(["Yes, clear them", "Cancel"]);
+		expect(wishlist.wishlist()).toHaveLength(1);
+	});
+
+	it("clears a wishlist request after confirmation", async () => {
+		const { act, wishlist } = setup();
+		wishlist.request("Club-Mate", { ref: actorRef(alice), name: "Alice" });
+		const keys = (await pickKeys(act, alice)).map((o) => o.value).join(", ");
+		const { items } = await confirmTokens(act, alice, keys);
+		const result = await act("food.clear-mine-confirm", { items }, alice);
 
 		if (!("reply" in result)) throw new Error("Expected reply");
 		expect(result.reply.embeds?.[0]?.description).toContain("you were the last requester");
@@ -344,7 +399,9 @@ describe("food.remove", () => {
 		const { act, wishlist } = setup();
 		wishlist.request("Club-Mate", { ref: actorRef(alice), name: "Alice" });
 		wishlist.request("Club-Mate", { ref: actorRef(bob), name: "Bob" });
-		const result = await act("food.remove", { item: "Club-Mate" }, alice);
+		const keys = (await pickKeys(act, alice)).map((o) => o.value).join(", ");
+		const { items } = await confirmTokens(act, alice, keys);
+		const result = await act("food.clear-mine-confirm", { items }, alice);
 
 		if (!("reply" in result)) throw new Error("Expected reply");
 		expect(result.reply.embeds?.[0]?.description).toContain("Removed your request");
@@ -352,20 +409,139 @@ describe("food.remove", () => {
 		expect(wishlist.find("Club-Mate")?.requesters).toHaveLength(1);
 	});
 
-	it("fails when the user hasn't requested the item", async () => {
+	it("clears only the member's own out-of-stock report", async () => {
 		const { act, wishlist } = setup();
-		wishlist.request("Club-Mate", { ref: actorRef(bob), name: "Bob" });
+		wishlist.reportOutOfStock("Club-Mate", { ref: actorRef(alice), name: "Alice" }, NOW);
+		wishlist.reportOutOfStock("Cola", { ref: actorRef(bob), name: "Bob" }, NOW);
+		const keys = (await pickKeys(act, alice)).map((o) => o.value).join(", ");
+		const { items } = await confirmTokens(act, alice, keys);
+		const result = await act("food.clear-mine-confirm", { items }, alice);
 
-		await expect(act("food.remove", { item: "Club-Mate" }, alice)).rejects.toThrow(
-			"haven't requested",
-		);
+		if (!("reply" in result)) throw new Error("Expected reply");
+		expect(result.reply.embeds?.[0]?.description).toContain("Cleared **Club-Mate**");
+		expect(wishlist.outOfStock().map((i) => i.name)).toEqual(["Cola"]);
 	});
 
-	it("fails for unknown item", async () => {
-		const { act } = setup();
-		await expect(act("food.remove", { item: "Unknown" }, alice)).rejects.toThrow(
-			"haven't requested",
+	it("refuses clearing someone else's out-of-stock report", async () => {
+		const { act, wishlist } = setup();
+		wishlist.reportOutOfStock("Club-Mate", { ref: actorRef(bob), name: "Bob" }, NOW);
+		const keys = (await pickKeys(act, bob)).map((o) => o.value).join(", ");
+		const result = await act("food.clear-mine", { items: keys }, alice);
+
+		if (!("reply" in result)) throw new Error("Expected reply");
+		expect(main(result.reply)).toContain("no longer yours to clear");
+		expect(wishlist.outOfStock()).toHaveLength(1);
+	});
+
+	it("clears only the selected options when both lists share a name", async () => {
+		const { act, wishlist } = setup();
+		wishlist.request("Club-Mate", { ref: actorRef(alice), name: "Alice" });
+		wishlist.reportOutOfStock("Club-Mate", { ref: actorRef(alice), name: "Alice" }, NOW);
+		const stock = (await pickKeys(act, alice)).find((o) => o.description === "Out of stock report");
+		if (!stock) throw new Error("missing stock option");
+		const { items } = await confirmTokens(act, alice, stock.value);
+		const result = await act("food.clear-mine-confirm", { items }, alice);
+
+		if (!("reply" in result)) throw new Error("Expected reply");
+		expect(wishlist.outOfStock()).toHaveLength(0);
+		expect(wishlist.wishlist()).toHaveLength(1);
+	});
+
+	it("posts alerts for wishlist and out-of-stock clears", async () => {
+		const { act, wishlist, poster } = setup({ alertChannelId: "123456789" });
+		wishlist.request("Club-Mate", { ref: actorRef(alice), name: "Alice" });
+		wishlist.reportOutOfStock("Diet Coke", { ref: actorRef(alice), name: "Alice" }, NOW);
+		const keys = (await pickKeys(act, alice)).map((o) => o.value).join(", ");
+		const { items } = await confirmTokens(act, alice, keys);
+		await act("food.clear-mine-confirm", { items }, alice);
+
+		expect(poster.post).toHaveBeenCalledWith("123456789", {
+			kind: "message",
+			text: "**Club-Mate** was removed from the wishlist by Alice.",
+		});
+		expect(poster.post).toHaveBeenCalledWith("123456789", {
+			kind: "message",
+			text: "**Diet Coke** was cleared from out of stock by Alice.",
+		});
+	});
+
+	it("keeps comma and long names selectable", async () => {
+		const { act, wishlist } = setup();
+		const long = `${"A".repeat(91)} longname`;
+		wishlist.request("Salt, vinegar chips", { ref: actorRef(alice), name: "Alice" });
+		wishlist.request(long, { ref: actorRef(alice), name: "Alice" });
+		const options = await pickKeys(act, alice);
+		expect(options.map((o) => o.label)).toEqual([long, "Salt, vinegar chips"]);
+
+		const comma = options.find((o) => o.label === "Salt, vinegar chips");
+		if (!comma) throw new Error("missing comma name");
+		const { items } = await confirmTokens(act, alice, comma.value);
+		const result = await act("food.clear-mine-confirm", { items }, alice);
+		if (!("reply" in result)) throw new Error("Expected reply");
+		expect(wishlist.find("Salt, vinegar chips")).toBeUndefined();
+		expect(wishlist.find(long)).toBeTruthy();
+	});
+
+	it("shows every selected item on the confirmation", async () => {
+		const { act, wishlist } = setup();
+		const names = Array.from(
+			{ length: 25 },
+			(_, i) => `${"_".repeat(88)}${String(i).padStart(3, "0")}`,
 		);
+		for (const name of names) {
+			wishlist.request(name, { ref: actorRef(alice), name: "Alice" });
+		}
+		const keys = (await pickKeys(act, alice)).map((o) => o.value).join(", ");
+		const { reply } = await confirmTokens(act, alice, keys);
+		const shown = (reply.embeds ?? []).map((e) => e.description ?? "").join("\n");
+		for (const name of names) {
+			expect(shown).toContain(name.replace(/_/g, "\\_"));
+		}
+		expect(labels(reply)).toEqual(["Yes, clear them", "Cancel"]);
+	});
+
+	it("rejects a confirmation after the out-of-stock report was replaced", async () => {
+		let now = NOW;
+		const { act, wishlist } = setup({ now: () => now });
+		wishlist.reportOutOfStock("Diet Coke", { ref: actorRef(alice), name: "Alice" }, now);
+		const keys = (await pickKeys(act, alice)).map((o) => o.value).join(", ");
+		const { items } = await confirmTokens(act, alice, keys);
+
+		expect(wishlist.clearOutOfStock("Diet Coke")).toBe(true);
+		now = new Date(NOW.getTime() + 60_000);
+		wishlist.reportOutOfStock("Diet Coke", { ref: actorRef(alice), name: "Alice" }, now);
+
+		const result = await act("food.clear-mine-confirm", { items }, alice);
+		if (!("reply" in result)) throw new Error("Expected reply");
+		expect(main(result.reply)).toContain("no longer yours to clear");
+		expect(wishlist.outOfStock()).toHaveLength(1);
+		expect(wishlist.outOfStock()[0]?.reportedAt).toEqual(now);
+	});
+
+	it("posts the remaining alerts after one send fails", async () => {
+		const { act, wishlist, poster } = setup({ alertChannelId: "123456789" });
+		wishlist.request("Club-Mate", { ref: actorRef(alice), name: "Alice" });
+		wishlist.reportOutOfStock("Diet Coke", { ref: actorRef(alice), name: "Alice" }, NOW);
+		poster.post.mockRejectedValueOnce(new Error("temporary"));
+		const keys = (await pickKeys(act, alice)).map((o) => o.value).join(", ");
+		const { items } = await confirmTokens(act, alice, keys);
+		const result = await act("food.clear-mine-confirm", { items }, alice);
+
+		if (!("reply" in result)) throw new Error("Expected reply");
+		expect(poster.post).toHaveBeenCalledTimes(2);
+		expect(main(result.reply)).toContain("couldn't post the channel notification");
+		expect(wishlist.wishlist()).toHaveLength(0);
+		expect(wishlist.outOfStock()).toHaveLength(0);
+	});
+
+	it("does not let a later duplicate reporter clear out-of-stock", async () => {
+		const { act, wishlist } = setup();
+		wishlist.reportOutOfStock("Club-Mate", { ref: actorRef(alice), name: "Alice" }, NOW);
+		await act("food.out-of-stock", { item: "Club-Mate" }, bob);
+		const pick = await act("food.clear-mine-pick", {}, bob);
+		if (!("reply" in pick)) throw new Error("Expected reply");
+		expect(main(pick.reply)).toContain("nothing to clear");
+		expect(wishlist.outOfStock()[0]?.reportedBy.ref).toBe(actorRef(alice));
 	});
 });
 
@@ -648,11 +824,11 @@ describe("pick panels and edge cases", () => {
 		expect(labels(reply)).toContain("More items to +1…");
 	});
 
-	it("remove-pick says so when the caller has no requests", async () => {
+	it("clear-mine-pick says so when the caller has nothing to clear", async () => {
 		const { act } = setup();
-		const result = await act("food.remove-pick", {}, alice);
+		const result = await act("food.clear-mine-pick", {}, alice);
 		if (!("reply" in result)) throw new Error("Expected reply");
-		expect(main(result.reply)).toContain("haven't requested anything");
+		expect(main(result.reply)).toContain("nothing to clear");
 	});
 
 	it("remove-admin-pick refuses non-admins", async () => {
@@ -701,11 +877,11 @@ describe("pick panels and edge cases", () => {
 		expect(main(result.reply)).toContain("Please choose an item");
 	});
 
-	it("remove refuses an empty choice", async () => {
+	it("clear-mine refuses an empty choice", async () => {
 		const { act } = setup();
-		const result = await act("food.remove", { item: "" }, alice);
+		const result = await act("food.clear-mine", { items: "" }, alice);
 		if (!("reply" in result)) throw new Error("Expected reply");
-		expect(main(result.reply)).toContain("Please choose an item");
+		expect(main(result.reply)).toContain("Please choose at least one item");
 	});
 
 	it("remove-admin refuses an empty choice", async () => {
@@ -746,7 +922,7 @@ describe("pick panels and edge cases", () => {
 		expect(labels(result.reply)).toContain("Something else…");
 	});
 
-	it("pages remove-pick when the caller has many requests", async () => {
+	it("pages clear-mine-pick when the caller has many items", async () => {
 		const { act, wishlist } = setup();
 		for (let i = 0; i < 26; i++) {
 			wishlist.request(`Item-${String(i).padStart(2, "0")}`, {
@@ -754,7 +930,7 @@ describe("pick panels and edge cases", () => {
 				name: "Alice",
 			});
 		}
-		const result = await act("food.remove-pick", { page: 1 }, alice);
+		const result = await act("food.clear-mine-pick", { page: 1 }, alice);
 		if (!("reply" in result)) throw new Error("Expected reply");
 		expect(main(result.reply)).toContain("Page 2 of 2");
 	});
