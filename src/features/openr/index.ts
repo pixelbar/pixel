@@ -35,7 +35,7 @@ export type OpenrFeatureDeps = {
 	doors: Pick<DoorSystem, "open"> | undefined;
 	/** The doors `/openr open` offers, from the config. */
 	list: readonly OpenrDoor[];
-	switches: Pick<KindSwitch, "isOn">;
+	switches: Pick<KindSwitch, "signal" | "isOn">;
 	reporter?: Pick<ErrorReporter, "breadcrumb">;
 };
 
@@ -53,6 +53,10 @@ export function openedLine(door: string, result: DoorOpenResult): string {
 			return "Pixel isn't logged in to OpenR right now, so it can't open doors. An admin can fix that with `/admin` → OpenR → **Log in**.";
 		case "busy":
 			return `**${door}** is already being opened.`;
+		case "cancelled":
+			return "Door control was switched off before I could send this request. I didn't send anything.";
+		case "unconfirmed":
+			return `⚠️ **${door}** may have opened. Check the door before trying again.`;
 		case "failed":
 			return `⚠️ **${door}** didn't open. Try again in a moment.`;
 	}
@@ -60,7 +64,6 @@ export function openedLine(door: string, result: DoorOpenResult): string {
 
 export function createOpenrFeature(deps: OpenrFeatureDeps): Feature {
 	const byName = new Map(deps.list.map((door) => [door.name.toLowerCase(), door]));
-	const isOff = () => !deps.switches.isOn(DOOR_SWITCH);
 
 	return {
 		name: "openr",
@@ -75,6 +78,7 @@ export function createOpenrFeature(deps: OpenrFeatureDeps): Feature {
 						description: "Open one of the building's doors",
 						access: ACCESS,
 						private: true,
+						operationSignal: () => deps.switches.signal(DOOR_SWITCH),
 						placeholder: { text: "Opening…", private: true },
 						options: [
 							{
@@ -83,7 +87,7 @@ export function createOpenrFeature(deps: OpenrFeatureDeps): Feature {
 								type: "string",
 								required: true,
 								suggest: async ({ typed }) => {
-									if (!deps.doors || isOff()) return [];
+									if (!deps.doors || !deps.switches.isOn(DOOR_SWITCH)) return [];
 									const needle = typed.trim().toLowerCase();
 									return deps.list
 										.filter((door) => door.name.toLowerCase().includes(needle))
@@ -92,7 +96,12 @@ export function createOpenrFeature(deps: OpenrFeatureDeps): Feature {
 								},
 							},
 						],
-						handler: async ({ args, principal, logger }): Promise<Reply> => {
+						handler: async ({
+							args,
+							principal,
+							logger,
+							signal = deps.switches.signal(DOOR_SWITCH),
+						}): Promise<Reply> => {
 							if (!deps.doors) return { text: OPENR_MESSAGES.notSetUp, private: true };
 							// Checked again here, whatever was suggested.
 							const door = byName.get(
@@ -112,7 +121,8 @@ export function createOpenrFeature(deps: OpenrFeatureDeps): Feature {
 								);
 								return { text: OPENR_MESSAGES.unknown, private: true };
 							}
-							if (isOff()) {
+							const off = !deps.switches.isOn(DOOR_SWITCH);
+							if (off || signal.aborted) {
 								logger.warn(
 									{
 										event: "openr.door_denied",
@@ -122,9 +132,14 @@ export function createOpenrFeature(deps: OpenrFeatureDeps): Feature {
 									},
 									"refused to open a door",
 								);
-								return { text: OPENR_MESSAGES.off, private: true };
+								return {
+									text: off
+										? OPENR_MESSAGES.off
+										: openedLine(door.name, { opened: false, reason: "cancelled" }),
+									private: true,
+								};
 							}
-							const result = await deps.doors.open(door.id);
+							const result = await deps.doors.open(door.id, signal);
 							logger.info(
 								{
 									event: result.opened ? "openr.door_opened" : "openr.door_failed",
@@ -132,7 +147,7 @@ export function createOpenrFeature(deps: OpenrFeatureDeps): Feature {
 									...(result.opened ? {} : { reason: result.reason }),
 									...actorLogFields(principal),
 								},
-								result.opened ? "opened a door" : "a door didn't open",
+								result.opened ? "opened a door" : "door opening not confirmed",
 							);
 							deps.reporter?.breadcrumb(
 								"openr.door",
@@ -156,13 +171,18 @@ export function createOpenrFeature(deps: OpenrFeatureDeps): Feature {
 export function openrGate(deps: {
 	doors: Pick<DoorSystem, "open">;
 	gateDoor: string;
-	switches: Pick<KindSwitch, "isOn">;
+	switches: Pick<KindSwitch, "signal" | "isOn">;
 }): Gate {
 	return {
-		open: async () => {
+		operationSignal: () => deps.switches.signal(DOOR_SWITCH),
+		open: async ({ signal = deps.switches.signal(DOOR_SWITCH) }) => {
 			if (!deps.switches.isOn(DOOR_SWITCH)) return { opened: false, reason: "off" };
-			const result = await deps.doors.open(deps.gateDoor);
-			if (result.opened) return { opened: true };
+			if (signal.aborted) return { opened: false, reason: "cancelled" };
+			const result = await deps.doors.open(deps.gateDoor, signal);
+			if (result.opened) return result;
+			if (result.reason === "cancelled" || result.reason === "unconfirmed") {
+				return { opened: false, reason: result.reason };
+			}
 			return { opened: false, reason: result.reason === "logged-out" ? "not-connected" : "failed" };
 		},
 	};

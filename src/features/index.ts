@@ -217,6 +217,8 @@ export function buildFeatures(deps: FeatureDeps): Feature[] {
 			reporter: deps.reporter,
 		}),
 		createAdminFeature({
+			env: deps.env,
+			directMessages: deps.directMessages,
 			version: deps.version,
 			runtime: deps.runtime,
 			startedAt: deps.startedAt,

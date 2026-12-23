@@ -14,6 +14,7 @@ import { RateLimiter } from "../../../src/core/rate-limit.ts";
 import { CommandRegistry } from "../../../src/core/registry.ts";
 import { createHomeFeature, describeState } from "../../../src/features/home/index.ts";
 import { HomeDeviceStore } from "../../../src/services/home-devices.ts";
+import { KindSwitch } from "../../../src/services/kind-switch.ts";
 import { actor, IDS } from "../../../src/testing/fixtures.ts";
 
 const NOW = new Date("2026-10-04T12:00:00Z");
@@ -84,6 +85,7 @@ function setup(
 	const registry = new CommandRegistry();
 	registry.register(
 		createHomeFeature({
+			switches: new KindSwitch({ logger: silentLogger, switchable: ["door"] }),
 			home: { getStates, callService: async () => {} },
 			homeDevices: devices,
 			now: () => NOW,

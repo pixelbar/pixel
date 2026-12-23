@@ -116,6 +116,12 @@ export function gateLine(result: GateResult): string {
 	if (result.reason === "not-connected") {
 		return "Pixel can't open the gate right now, so open it the usual way.";
 	}
+	if (result.reason === "cancelled") {
+		return "Door control was switched off before I could send the gate request. Your booking still stands.";
+	}
+	if (result.reason === "unconfirmed") {
+		return "⚠️ The gate may have opened. Check it before trying again.";
+	}
 	if (result.reason === "off") {
 		return "Opening doors from Pixel is switched off right now, so open the gate the usual way.";
 	}
@@ -160,14 +166,15 @@ export function createParkingFeature(deps: ParkingDeps): Feature {
 		principal: Principal,
 		booking: ParkingBooking,
 		logger: Logger,
+		signal?: AbortSignal,
 	): Promise<string> => {
 		let result: GateResult;
 		try {
-			result = await deps.gate.open({ principal, spot: booking.spot });
+			result = await deps.gate.open({ principal, spot: booking.spot, signal });
 		} catch (error) {
 			// Never retried: a late opening is worse than none.
 			deps.reporter.captureBackground(error, "parking");
-			result = { opened: false, reason: "failed" };
+			result = { opened: false, reason: "unconfirmed" };
 		}
 		logger.info(
 			{
@@ -176,7 +183,7 @@ export function createParkingFeature(deps: ParkingDeps): Feature {
 				...(result.opened ? {} : { reason: result.reason }),
 				...actorLogFields(principal),
 			},
-			result.opened ? "opened the parking gate" : "the parking gate didn't open",
+			result.opened ? "opened the parking gate" : "parking gate opening not confirmed",
 		);
 		return gateLine(result);
 	};
@@ -206,6 +213,7 @@ export function createParkingFeature(deps: ParkingDeps): Feature {
 		principal: Principal,
 		logger: Logger,
 		typed: string,
+		signal?: AbortSignal,
 	): Promise<{ lines: string[] }> {
 		usable();
 		const start = now();
@@ -254,7 +262,7 @@ export function createParkingFeature(deps: ParkingDeps): Feature {
 				start,
 			);
 		}
-		const gate = await openGate(principal, booking, logger);
+		const gate = await openGate(principal, booking, logger, signal);
 		const lines =
 			claim.kind === "booked"
 				? [gate]
@@ -781,9 +789,13 @@ export function createParkingFeature(deps: ParkingDeps): Feature {
 		access: ACCESS,
 		private: true,
 		options: [forOption],
-		handler: async ({ args, principal, logger }) =>
+		operationSignal: deps.gate.operationSignal,
+		handler: async ({ args, principal, logger, signal }) =>
 			typeof args.for === "string"
-				? onPanel(principal, async () => (await book(principal, logger, args.for as string)).lines)
+				? onPanel(
+						principal,
+						async () => (await book(principal, logger, args.for as string, signal)).lines,
+					)
 				: panelFor(principal),
 	};
 
@@ -791,14 +803,21 @@ export function createParkingFeature(deps: ParkingDeps): Feature {
 		name: string,
 		options: readonly CommandOption[],
 		handler: (ctx: ActionContext) => Promise<ActionResult> | ActionResult,
-	): ActionDefinition => ({ name, access: ACCESS, options, handler: async (ctx) => handler(ctx) });
+	): ActionDefinition => ({
+		name,
+		access: ACCESS,
+		options,
+		handler: async (ctx) => handler(ctx),
+		operationSignal:
+			name === ACTIONS.book || name === ACTIONS.gate ? deps.gate.operationSignal : undefined,
+	});
 
 	const actions: ActionDefinition[] = [
 		action(ACTIONS.home, [], (ctx) => ({ reply: panelFor(ctx.principal) })),
 		action(ACTIONS.book, [forArg], async (ctx) => ({
 			reply: await onPanel(
 				ctx.principal,
-				async () => (await book(ctx.principal, ctx.logger, String(ctx.args.for))).lines,
+				async () => (await book(ctx.principal, ctx.logger, String(ctx.args.for), ctx.signal)).lines,
 			),
 		})),
 		action(ACTIONS.other, [], () => ({ form: otherForm })),
@@ -806,7 +825,9 @@ export function createParkingFeature(deps: ParkingDeps): Feature {
 			const booking = deps.bookings.byPerson(actorRef(ctx.principal));
 			if (!booking) return { reply: homePanel(["You're not parked anywhere."]) };
 			usable();
-			return { reply: minePanel(booking, [await openGate(ctx.principal, booking, ctx.logger)]) };
+			return {
+				reply: minePanel(booking, [await openGate(ctx.principal, booking, ctx.logger, ctx.signal)]),
+			};
 		}),
 		action(ACTIONS.extend, [forArg], async (ctx) => ({
 			reply: await onPanel(ctx.principal, () =>

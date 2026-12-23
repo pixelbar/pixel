@@ -9,6 +9,7 @@ import type { Feature } from "../../core/feature.ts";
 import { formatDuration } from "../../core/format.ts";
 import type { Home } from "../../core/home.ts";
 import type { AccessStore } from "../../core/ports/access-store.ts";
+import type { DirectMessenger } from "../../core/ports/direct-message.ts";
 import type { ErrorReporter } from "../../core/ports/error-reporter.ts";
 import type { RoleMirror } from "../../core/role-mirror.ts";
 import type { HomeDeviceStore } from "../../services/home-devices.ts";
@@ -26,6 +27,8 @@ import { createParkingAdmin } from "./parking-panel.ts";
 import { createRoleSubcommands, describeStates } from "./roles.ts";
 
 export type AdminDeps = {
+	env: string;
+	directMessages: DirectMessenger;
 	version: string;
 	/** `cloud` on Azure Container Apps, `local` on a laptop. Shown on `/admin`. */
 	runtime?: "local" | "cloud";
@@ -35,7 +38,7 @@ export type AdminDeps = {
 	roles: Pick<RoleMirror, "apply" | "inspect" | "states" | "check">;
 	home: Pick<Home, "status" | "check" | "getStates">;
 	homeDevices: Pick<HomeDeviceStore, "view" | "reload" | "configured">;
-	switches: Pick<KindSwitch, "set" | "isOn">;
+	switches: Pick<KindSwitch, "set" | "isOn" | "saveFailed">;
 	announcementRoutes: Pick<
 		AnnouncementRoutes,
 		| "list"
@@ -74,9 +77,7 @@ export function createAdminFeature(deps: AdminDeps): Feature {
 	const announcements = subcommands(
 		createAnnouncementsSubgroup({ routes: deps.announcementRoutes }),
 	);
-	const doors = subcommands(
-		createDoorsSubgroup({ switches: deps.switches, reporter: deps.reporter }),
-	);
+	const doors = subcommands(createDoorsSubgroup(deps));
 	const doorbell = subcommands(createDoorbellSubgroup(deps.doorbell));
 	const openr = subcommands(createOpenrSubgroup({ ...deps.openr, reporter: deps.reporter, now }));
 	const [sync] = createRoleSubcommands(deps.access, deps.roles);
@@ -108,7 +109,7 @@ export function createAdminFeature(deps: AdminDeps): Feature {
 						...(deps.openr.system
 							? [{ name: "OpenR", value: describeOpenr(deps.openr.system.status(), now()) }]
 							: []),
-						...(deps.homeDevices.configured || deps.openr.system
+						...(deps.homeDevices.configured || deps.openr.system || deps.switches.saveFailed
 							? [{ name: "Doors", value: describeDoors(deps.switches) }]
 							: []),
 					],

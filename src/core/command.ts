@@ -100,6 +100,8 @@ export type CommandSummary = {
 };
 
 export type CommandContext = {
+	/** Original operation signal, captured before the dispatcher first awaits. */
+	signal?: AbortSignal;
 	args: Args;
 	/** Users picked through `user` options, by option name. */
 	users: Readonly<Record<string, ResolvedUser>>;
@@ -146,6 +148,8 @@ export type BeforeFormResult = {
 };
 
 type Runnable = {
+	/** Snapshot cancellation before identity resolution and any placeholder round trip. */
+	operationSignal?: () => AbortSignal;
 	options?: readonly CommandOption[];
 	/** Default reply visibility. Replies can override it with `Reply.private`. */
 	private?: boolean;

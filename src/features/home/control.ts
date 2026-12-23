@@ -35,7 +35,7 @@ export type ControlResult =
 	| { outcome: "rejected"; before: string }
 	| {
 			outcome: "not-attempted";
-			reason: "busy" | "cooldown" | "missing" | "unavailable" | "under-way";
+			reason: "busy" | "cooldown" | "missing" | "unavailable" | "under-way" | "cancelled";
 			/** What the device reported, when it did. */
 			before?: string;
 	  };
@@ -91,13 +91,19 @@ export class DeviceControl {
 	async run(
 		device: HomeDevice,
 		action: KindAction,
+		signal: AbortSignal,
 	): Promise<ControlResult & { durationMs: number }> {
 		const start = this.#now();
-		const result = await this.#run(device, action, start);
+		const result = await this.#run(device, action, start, signal);
 		return { ...result, durationMs: this.#now() - start };
 	}
 
-	async #run(device: HomeDevice, action: KindAction, start: number): Promise<ControlResult> {
+	async #run(
+		device: HomeDevice,
+		action: KindAction,
+		start: number,
+		signal: AbortSignal,
+	): Promise<ControlResult> {
 		const key = device.entityId;
 		if (this.#busy.has(key)) return { outcome: "not-attempted", reason: "busy" };
 		const finished = this.#finished.get(key);
@@ -120,6 +126,8 @@ export class DeviceControl {
 				return { outcome: "not-attempted", reason: "under-way", before };
 			}
 
+			// No await between checking the original generation and the single service call.
+			if (signal.aborted) return { outcome: "not-attempted", reason: "cancelled", before };
 			sent = true;
 			try {
 				await this.#home.callService({
@@ -133,7 +141,8 @@ export class DeviceControl {
 				// Out of time or out of reach: it may or may not have arrived, and it won't be sent again.
 				return { outcome: "unconfirmed", before };
 			}
-			return await this.#confirm(key, action, before, start);
+			// Once sent, a stop cannot recall the request. Preserve a confirmed reading.
+			return await this.#confirm(key, action, before, start, signal);
 		} finally {
 			this.#busy.delete(key);
 			if (sent) this.#finished.set(key, this.#now());
@@ -146,6 +155,7 @@ export class DeviceControl {
 		action: KindAction,
 		before: string,
 		start: number,
+		signal: AbortSignal,
 	): Promise<ControlResult> {
 		let after = before;
 		for (;;) {
@@ -160,6 +170,7 @@ export class DeviceControl {
 				? after !== before && action.done.includes(after)
 				: action.done.includes(after);
 			if (reached) return { outcome: "done", before, after };
+			if (signal.aborted) return { outcome: "unconfirmed", before };
 			if (after === "jammed" || (NO_READING.has(after) && after !== before)) {
 				return { outcome: "failed", before, after };
 			}

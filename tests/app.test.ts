@@ -97,6 +97,18 @@ describe("buildCore", () => {
 		expect(result.private).toBe(true);
 	});
 
+	it("restores the last door setting after repeated restarts without a shutdown hook", () => {
+		const bot = () => buildCore(config, silentLogger, nullErrorReporter);
+		const first = bot();
+		expect(first.switches.isOn("door")).toBe(false);
+		first.switches.set("door", true, `discord:${IDS.admin}`);
+		expect(bot().switches.isOn("door")).toBe(true);
+		const restarted = bot();
+		expect(restarted.switches.isOn("door")).toBe(true);
+		restarted.switches.set("door", false, `discord:${IDS.admin}`);
+		expect(bot().switches.isOn("door")).toBe(false);
+	});
+
 	it("/whoami resolves tiers from the access files", async () => {
 		const { dispatcher } = buildCore(config, silentLogger, nullErrorReporter);
 		const result = await dispatcher.dispatch({

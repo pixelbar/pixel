@@ -31,11 +31,8 @@ export type HomeFeatureDeps = {
 	reporter?: Pick<ErrorReporter, "breadcrumb">;
 	/** Runs the actions. Defaults to one that talks to `home`. */
 	control?: Pick<DeviceControl, "run" | "timeoutMs">;
-	/**
-	 * Emergency switches (`/admin` → Doors): a kind that is switched off can't be acted
-	 * on by anyone, whatever they hold. Everything is on when this is left out.
-	 */
-	switches?: Pick<KindSwitch, "isOn">;
+	/** Required even when Home Assistant is the only door provider. */
+	switches: Pick<KindSwitch, "isOn" | "signal">;
 	now?: () => Date;
 };
 
@@ -89,7 +86,6 @@ const NO_READING: Readonly<Record<string, string>> = {
 export function createHomeFeature(deps: HomeFeatureDeps): Feature {
 	const now = deps.now ?? (() => new Date());
 	const control = deps.control ?? new DeviceControl({ home: deps.home });
-	const isOff = (kind: string) => (deps.switches ? !deps.switches.isOn(kind) : false);
 	const notSetUp = (): Reply => ({ text: HOME_MESSAGES.notSetUp, private: true });
 
 	/**
@@ -100,7 +96,7 @@ export function createHomeFeature(deps: HomeFeatureDeps): Feature {
 	const act = async (
 		device: HomeDevice | undefined,
 		wanted: string,
-		{ principal, logger }: Pick<CommandContext, "principal" | "logger">,
+		{ principal, logger, signal: pending }: Pick<ActionContext, "principal" | "logger" | "signal">,
 	): Promise<Reply> => {
 		// Everything typed is checked again, here, whatever was suggested.
 		const decision = device ? canActOnDevice(device, wanted, principal) : undefined;
@@ -121,7 +117,10 @@ export function createHomeFeature(deps: HomeFeatureDeps): Feature {
 			);
 			return { text: HOME_DENIED, private: true };
 		}
-		if (isOff(device.kind.name)) {
+		const kind = device.kind.name;
+		const signal = kind === "door" && pending ? pending : deps.switches.signal(kind);
+		const off = !deps.switches.isOn(kind);
+		if (off || signal.aborted) {
 			logger.warn(
 				{
 					event: "home.action_denied",
@@ -132,12 +131,14 @@ export function createHomeFeature(deps: HomeFeatureDeps): Feature {
 				"refused a device action: this kind is switched off",
 			);
 			return {
-				text: `Controlling ${device.kind.name}s from Pixel is switched off by an admin right now.`,
+				text: off
+					? `Controlling ${kind}s from Pixel is switched off right now.`
+					: "Door control was switched off before I could send this request.",
 				private: true,
 			};
 		}
 
-		const result = await control.run(device, action);
+		const result = await control.run(device, action, signal);
 		const fields = {
 			event: "home.action",
 			device: device.name,
@@ -256,11 +257,11 @@ export function createHomeFeature(deps: HomeFeatureDeps): Feature {
 		}
 		const status = describeStatus(device, state, now());
 		const usable = device.actions.filter((a) => canActOnDevice(device, a.name, principal).allowed);
-		const off = usable.length > 0 && isOff(device.kind.name);
+		const off = usable.length > 0 && !deps.switches.isOn(device.kind.name);
 		if (off) {
 			status.description = [
 				status.description,
-				`Controlling ${device.kind.name}s from Pixel is switched off by an admin right now.`,
+				`Controlling ${device.kind.name}s from Pixel is switched off right now.`,
 			]
 				.filter(Boolean)
 				.join("\n");
@@ -301,7 +302,13 @@ export function createHomeFeature(deps: HomeFeatureDeps): Feature {
 		name: string,
 		options: readonly CommandOption[],
 		handler: (ctx: ActionContext) => Promise<ActionResult>,
-	): ActionDefinition => ({ name, access: FLOOR, options, handler });
+	): ActionDefinition => ({
+		name,
+		access: FLOOR,
+		options,
+		handler,
+		operationSignal: name === HOME_ACTIONS.act ? () => deps.switches.signal("door") : undefined,
+	});
 
 	const actions: ActionDefinition[] = [
 		action(
@@ -644,6 +651,8 @@ function notSent(
 	result: Extract<ControlResult, { outcome: "not-attempted" }>,
 ): string {
 	switch (result.reason) {
+		case "cancelled":
+			return "Control was switched off before I could send this request. I didn't send anything.";
 		case "busy":
 			return `Someone is already changing ${name}. Give it a moment.`;
 		case "cooldown":

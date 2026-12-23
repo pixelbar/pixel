@@ -15,6 +15,7 @@ import { CommandRegistry } from "../../../src/core/registry.ts";
 import { type ControlResult, DeviceControl } from "../../../src/features/home/control.ts";
 import { createHomeFeature } from "../../../src/features/home/index.ts";
 import { HomeDeviceStore } from "../../../src/services/home-devices.ts";
+import { KindSwitch } from "../../../src/services/kind-switch.ts";
 import { actor, IDS } from "../../../src/testing/fixtures.ts";
 
 const DEVICES = `devices:
@@ -101,12 +102,18 @@ function setup(
 			),
 	);
 	const callService = vi.fn(async () => {});
+	const switches = new KindSwitch({
+		file: join(dir, "home-switches.state"),
+		logger: silentLogger,
+		switchable: ["door"],
+	});
+	if (!options.doorsOff) switches.set("door", true, `discord:${IDS.admin}`);
 	const feature = createHomeFeature({
 		home: { getStates, callService },
 		homeDevices: devices,
 		reporter,
 		control,
-		switches: { isOn: (kind: string) => !(options.doorsOff && kind === "door") },
+		switches,
 	});
 	const registry = new CommandRegistry();
 	registry.register(feature);
@@ -151,6 +158,7 @@ function setup(
 		});
 	return {
 		set,
+		switches,
 		panel,
 		run,
 		logger,
@@ -267,9 +275,7 @@ describe("/ha set: doors", () => {
 		for (const who of ["doors", "haAdmin"] as const) {
 			const { set, run, logger } = setup({ doorsOff: true });
 			const result = await set(who, "front-door", "unlock");
-			expect(result.reply.text).toBe(
-				"Controlling doors from Pixel is switched off by an admin right now.",
-			);
+			expect(result.reply.text).toBe("Controlling doors from Pixel is switched off right now.");
 			expect(run).not.toHaveBeenCalled();
 			expect(logged(logger.warn.mock.calls)).toContainEqual({
 				event: "home.action_denied",
@@ -278,6 +284,15 @@ describe("/ha set: doors", () => {
 				kind: "door",
 			});
 		}
+	});
+
+	it("cancels a door action stopped during identity resolution", async () => {
+		const { set, switches, run } = setup();
+		const pending = set("doors", "front-door", "unlock");
+		switches.set("door", false, "admin");
+		switches.set("door", true, "admin");
+		expect((await pending).reply.text).toContain("before I could send");
+		expect(run).not.toHaveBeenCalled();
 	});
 
 	it("leaves lights alone when doors are switched off", async () => {
@@ -523,6 +538,40 @@ describe("/ha set: end to end with a fake Home Assistant", () => {
 		return { control, callService, getStates };
 	}
 
+	it("cancels a pending door read across off and on without cooling down a fresh request", async () => {
+		const { control, getStates, callService } = live("locked", "unlocked");
+		const { set, switches } = setup({ control });
+		const read = Promise.withResolvers<Awaited<ReturnType<typeof getStates>>>();
+		getStates.mockReturnValueOnce(read.promise);
+		const pending = set("doors", "front-door", "unlock");
+		await vi.waitFor(() => expect(getStates).toHaveBeenCalledOnce());
+		switches.set("door", false, "admin");
+		switches.set("door", true, "admin");
+		const key = "lock.front_door";
+		read.resolve(
+			new Map([[key, { entityId: key, state: "locked", attributes: {}, lastChanged: null }]]),
+		);
+		expect((await pending).reply.embeds?.[0]?.title).toBe("Not sent");
+		expect(callService).not.toHaveBeenCalled();
+		expect((await set("doors", "front-door", "unlock")).reply.embeds?.[0]?.title).toBe("✅ Done");
+		expect(callService).toHaveBeenCalledOnce();
+	});
+
+	it("doesn't claim a stop recalled a transmitted unlock", async () => {
+		const { control, callService } = live("locked", "locked");
+		const { set, switches } = setup({ control });
+		const sent = Promise.withResolvers<void>();
+		callService.mockReturnValueOnce(sent.promise);
+		const pending = set("doors", "front-door", "unlock");
+		await vi.waitFor(() => expect(callService).toHaveBeenCalledOnce());
+		switches.set("door", false, "admin");
+		sent.resolve();
+		expect((await pending).reply.embeds?.[0]?.description).toContain(
+			"may or may not have gone through",
+		);
+		expect(callService).toHaveBeenCalledOnce();
+	});
+
 	it("unlocks a door with lock.unlock, never lock.open", async () => {
 		const { control, callService } = live("locked", "unlocked");
 		const { set } = setup({ control });
@@ -627,7 +676,7 @@ describe("a device's panel", () => {
 		const { reply } = await panel("doors", "front-door");
 		expect(buttons(reply)).toEqual(["← All devices", "Refresh"]);
 		expect(reply.embeds?.[0]?.description).toContain(
-			"Controlling doors from Pixel is switched off by an admin right now.",
+			"Controlling doors from Pixel is switched off right now.",
 		);
 	});
 
@@ -649,6 +698,7 @@ describe("a device's panel", () => {
 		const registry = new CommandRegistry();
 		registry.register(
 			createHomeFeature({
+				switches: new KindSwitch({ logger: silentLogger, switchable: ["door"] }),
 				home: { getStates: states, callService: async () => {} },
 				homeDevices: HomeDeviceStore.open({ dir, kinds: HOME_KINDS }),
 				control: { run: vi.fn(async () => DONE) as DeviceControl["run"], timeoutMs: 8000 },
@@ -684,6 +734,7 @@ describe("a device's panel", () => {
 		const registry = new CommandRegistry();
 		registry.register(
 			createHomeFeature({
+				switches: new KindSwitch({ logger: silentLogger, switchable: ["door"] }),
 				home: {
 					getStates: async () => {
 						throw new Error("bug");

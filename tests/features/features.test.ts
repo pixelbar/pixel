@@ -6,16 +6,19 @@ import { CapabilityRegistry } from "../../src/core/capabilities.ts";
 import { ChannelPosts } from "../../src/core/channel-posts.ts";
 import type { SubcommandDefinition } from "../../src/core/command.ts";
 import { DirectMessages } from "../../src/core/direct-messages.ts";
+import { Dispatcher } from "../../src/core/dispatcher.ts";
 import { DoorbellEvents } from "../../src/core/doorbell.ts";
 import { UserFacingError } from "../../src/core/errors.ts";
 import type { Feature } from "../../src/core/feature.ts";
 import { formatDuration } from "../../src/core/format.ts";
 import { Home } from "../../src/core/home.ts";
+import { IdentityService } from "../../src/core/identity.ts";
 import { silentLogger } from "../../src/core/logger.ts";
 import type { AccessStore } from "../../src/core/ports/access-store.ts";
 import { type ErrorReporter, nullErrorReporter } from "../../src/core/ports/error-reporter.ts";
 import { nullFeedbackSink } from "../../src/core/ports/feedback.ts";
 import { notConnectedGate } from "../../src/core/ports/gate.ts";
+import { RateLimiter } from "../../src/core/rate-limit.ts";
 import { CommandRegistry } from "../../src/core/registry.ts";
 import { RoleMirror } from "../../src/core/role-mirror.ts";
 import { createAdminFeature } from "../../src/features/admin/index.ts";
@@ -33,8 +36,9 @@ import { KindSwitch } from "../../src/services/kind-switch.ts";
 import { ScheduleStore } from "../../src/services/schedules.ts";
 import type { SpaceStatus } from "../../src/services/space-status.ts";
 import { FakeWiki } from "../../src/testing/fake-wiki.ts";
-import { context, IDS, plain, principal } from "../../src/testing/fixtures.ts";
+import { actor, context, IDS, plain, principal } from "../../src/testing/fixtures.ts";
 import { inMemoryParking } from "../../src/testing/parking.ts";
+import { armedSwitch } from "../door-switch.ts";
 
 const counts = { admins: 2, members: 10, friends: 3 };
 const access: AccessStore = {
@@ -129,8 +133,10 @@ describe("buildFeatures with OpenR", () => {
 		const { gate: _, ...rest } = deps();
 		const parking = inMemoryParking();
 		parking.spots.add({ name: "ours", permanent: true });
+		const { switches } = armedSwitch();
 		const features = buildFeatures({
 			...rest,
+			switches,
 			parkingSpots: parking.spots,
 			parkingBookings: parking.bookings,
 			doorSystem,
@@ -144,16 +150,65 @@ describe("buildFeatures with OpenR", () => {
 			const found = name ? def?.subcommands?.find((c) => c.name === name) : def;
 			return found as SubcommandDefinition;
 		};
-		return { doorSystem, sub };
+		return { doorSystem, sub, features, switches, parking };
 	};
 	const parker = principal("member", { userId: IDS.member }, ["parking"]);
+
+	it("cancels work waiting for identity or a placeholder and keeps the parking booking", async () => {
+		const { features, switches, doorSystem, parking } = openr("125");
+		const registry = new CommandRegistry({ capabilities: new CapabilityRegistry(CAPABILITIES) });
+		for (const feature of features) registry.register(feature);
+		const dispatcher = new Dispatcher({
+			registry,
+			identity: new IdentityService(
+				[{ name: "test", tierFor: async () => "member" }],
+				[{ name: "test", capabilitiesFor: async () => ["openr", "parking"] }],
+			),
+			rateLimiter: new RateLimiter({ capacity: 10, refillPerSecond: 0 }),
+			logger: silentLogger,
+			reporter: nullErrorReporter,
+		});
+		const member = actor({ userId: IDS.member });
+		const stopAndEnable = () => {
+			switches.set("door", false, `discord:${IDS.admin}`);
+			switches.set("door", true, `discord:${IDS.admin}`);
+		};
+		const request = {
+			actor: member,
+			command: "openr",
+			subcommand: "open",
+			args: { door: "Entrance" },
+		};
+		const door = await dispatcher.dispatch(request, { onPending: async () => stopAndEnable() });
+		expect(door.reply.text).toContain("before I could send");
+
+		const booking = dispatcher.dispatch({
+			actor: member,
+			command: "park",
+			args: { for: "rest of day" },
+		});
+		stopAndEnable();
+		expect((await booking).reply.embeds?.[0]?.description).toContain("Your booking still stands");
+		expect(parking.bookings.all()).toHaveLength(1);
+		const gate = () => dispatcher.act({ actor: member, action: "park.gate", args: {} });
+		const pending = gate();
+		stopAndEnable();
+		expect(await pending).toMatchObject({ kind: "update" });
+		expect(doorSystem.open).not.toHaveBeenCalled();
+
+		await dispatcher.dispatch(request);
+		await gate();
+		expect(doorSystem.open).toHaveBeenCalledTimes(2);
+		expect(doorSystem.open).toHaveBeenCalledWith("103", switches.signal("door"));
+		expect(doorSystem.open).toHaveBeenCalledWith("125", switches.signal("door"));
+	});
 
 	it("opens OpenR's gate door for /park", async () => {
 		const { doorSystem, sub } = openr("125");
 		const reply = await sub("parking", "park").handler(
 			context({ args: { for: "1h" }, principal: parker }),
 		);
-		expect(doorSystem.open).toHaveBeenCalledWith("125");
+		expect(doorSystem.open).toHaveBeenCalledWith("125", expect.any(AbortSignal));
 		expect(reply.embeds?.[0]?.description).toContain("The gate is opening.");
 	});
 
@@ -171,7 +226,7 @@ describe("buildFeatures with OpenR", () => {
 		await sub("openr", "openr", "open").handler(
 			context({ args: { door: "Entrance" }, principal: principal("member", {}, ["openr"]) }),
 		);
-		expect(doorSystem.open).toHaveBeenCalledWith("103");
+		expect(doorSystem.open).toHaveBeenCalledWith("103", expect.any(AbortSignal));
 	});
 
 	it("shows OpenR and the door switch on /admin", async () => {
@@ -292,6 +347,8 @@ function adminFeature(
 	reporter: ErrorReporter = nullErrorReporter,
 ) {
 	return createAdminFeature({
+		env: "local",
+		directMessages: { send: vi.fn() },
 		version: "1.0.0",
 		startedAt: new Date(0),
 		access: store,

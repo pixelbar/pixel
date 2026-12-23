@@ -19,8 +19,8 @@ export type DoorSystem = {
 	completeLogin(code: string): Promise<LoginStep>;
 	/** Ends the session, here and (as far as it can) with the system. Never throws. */
 	logout(): Promise<void>;
-	/** Opens one door, once. Never throws. */
-	open(doorId: string): Promise<DoorOpenResult>;
+	/** Check the original switch signal immediately before sending. Never retry or throw. */
+	open(doorId: string, signal: AbortSignal): Promise<DoorOpenResult>;
 	/** Whether a door is online and any errors it reports. Read-only. Never throws. */
 	doorStatus(doorId: string): Promise<DoorStatusResult>;
 };
@@ -60,6 +60,7 @@ export type DoorOpenResult =
 	| { opened: true }
 	/**
 	 * `logged-out`: Pixel has no session. `busy`: that door is already being opened.
-	 * `failed`: it tried and couldn't (an error, a timeout or an unclear answer).
+	 * `cancelled`: stopped before sending. `unconfirmed`: sent, may have opened.
+	 * `failed`: preparation failed or OpenR refused the request.
 	 */
-	| { opened: false; reason: "logged-out" | "busy" | "failed" };
+	| { opened: false; reason: "logged-out" | "busy" | "cancelled" | "unconfirmed" | "failed" };

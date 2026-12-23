@@ -85,6 +85,7 @@ function rig(
 	};
 }
 
+const signal = new AbortController().signal;
 const outcome = (result: ControlResult) => result.outcome;
 
 describe("an action that works", () => {
@@ -93,7 +94,7 @@ describe("an action that works", () => {
 			{ "light.lamp": "off" },
 			{ "light.lamp": [{ afterMs: 0, state: "on" }] },
 		);
-		const result = await control.run(lamp, action(lamp, "on"));
+		const result = await control.run(lamp, action(lamp, "on"), signal);
 		expect(result).toMatchObject({ outcome: "done", before: "off", after: "on" });
 		expect(calls).toEqual([{ domain: "light", service: "turn_on", entityId: "light.lamp" }]);
 	});
@@ -116,14 +117,18 @@ describe("an action that works", () => {
 			{ "scene.movie": "off" },
 			{ "scene.movie": [{ afterMs: 0, state: "on" }] },
 		);
-		await control.run(custom, {
-			name: "go",
-			description: "d",
-			service: "turn_on",
-			serviceDomain: "homeassistant",
-			data: { transition: 2 },
-			done: ["on"],
-		});
+		await control.run(
+			custom,
+			{
+				name: "go",
+				description: "d",
+				service: "turn_on",
+				serviceDomain: "homeassistant",
+				data: { transition: 2 },
+				done: ["on"],
+			},
+			signal,
+		);
 		expect(calls).toEqual([
 			{
 				domain: "homeassistant",
@@ -139,7 +144,7 @@ describe("an action that works", () => {
 			{ "light.lamp": "OFF" },
 			{ "light.lamp": [{ afterMs: 0, state: "ON" }] },
 		);
-		expect(await control.run(lamp, action(lamp, "on"))).toMatchObject({
+		expect(await control.run(lamp, action(lamp, "on"), signal)).toMatchObject({
 			before: "off",
 			after: "on",
 		});
@@ -155,7 +160,7 @@ describe("an action that works", () => {
 				],
 			},
 		);
-		const result = await control.run(front, action(front, "unlock"));
+		const result = await control.run(front, action(front, "unlock"), signal);
 		expect(result).toMatchObject({ outcome: "done", before: "locked", after: "unlocked" });
 		expect(result.durationMs).toBe(4000);
 		expect(calls).toEqual([{ domain: "lock", service: "unlock", entityId: "lock.front_door" }]);
@@ -163,12 +168,12 @@ describe("an action that works", () => {
 
 	it("treats a toggle as done when the state changed, to either end state", async () => {
 		const on = rig({ "light.lamp": "off" }, { "light.lamp": [{ afterMs: 0, state: "on" }] });
-		expect(await on.control.run(lamp, action(lamp, "toggle"))).toMatchObject({
+		expect(await on.control.run(lamp, action(lamp, "toggle"), signal)).toMatchObject({
 			outcome: "done",
 			after: "on",
 		});
 		const off = rig({ "light.lamp": "on" }, { "light.lamp": [{ afterMs: 0, state: "off" }] });
-		expect(await off.control.run(lamp, action(lamp, "toggle"))).toMatchObject({
+		expect(await off.control.run(lamp, action(lamp, "toggle"), signal)).toMatchObject({
 			outcome: "done",
 			after: "off",
 		});
@@ -178,7 +183,7 @@ describe("an action that works", () => {
 
 	it("never sends a toggle twice, and reports no change when nothing changed", async () => {
 		const { control, calls } = rig({ "light.lamp": "on" });
-		expect(outcome(await control.run(lamp, action(lamp, "toggle")))).toBe("no-change");
+		expect(outcome(await control.run(lamp, action(lamp, "toggle"), signal))).toBe("no-change");
 		expect(calls).toHaveLength(1);
 	});
 });
@@ -186,7 +191,7 @@ describe("an action that works", () => {
 describe("an action that doesn't need sending", () => {
 	it("says so when the device is already there, and sends nothing", async () => {
 		const { control, calls } = rig({ "light.lamp": "on" });
-		expect(await control.run(lamp, action(lamp, "on"))).toMatchObject({
+		expect(await control.run(lamp, action(lamp, "on"), signal)).toMatchObject({
 			outcome: "already",
 			before: "on",
 		});
@@ -198,8 +203,8 @@ describe("an action that doesn't need sending", () => {
 			{ "light.lamp": "on" },
 			{ "light.lamp": [{ afterMs: 0, state: "off" }] },
 		);
-		await control.run(lamp, action(lamp, "on"));
-		expect(outcome(await control.run(lamp, action(lamp, "off")))).toBe("done");
+		await control.run(lamp, action(lamp, "on"), signal);
+		expect(outcome(await control.run(lamp, action(lamp, "off"), signal))).toBe("done");
 		set("light.lamp", "on");
 	});
 
@@ -207,7 +212,7 @@ describe("an action that doesn't need sending", () => {
 		"sends nothing to a device that is %s",
 		async (state) => {
 			const { control, calls } = rig({ "light.lamp": state });
-			expect(await control.run(lamp, action(lamp, "on"))).toMatchObject({
+			expect(await control.run(lamp, action(lamp, "on"), signal)).toMatchObject({
 				outcome: "not-attempted",
 				reason: "unavailable",
 				before: state.toLowerCase(),
@@ -218,7 +223,7 @@ describe("an action that doesn't need sending", () => {
 
 	it("sends nothing to an entity Home Assistant doesn't have", async () => {
 		const { control, calls } = rig({ "light.lamp": null });
-		expect(await control.run(lamp, action(lamp, "on"))).toMatchObject({
+		expect(await control.run(lamp, action(lamp, "on"), signal)).toMatchObject({
 			outcome: "not-attempted",
 			reason: "missing",
 		});
@@ -227,7 +232,7 @@ describe("an action that doesn't need sending", () => {
 
 	it("sends nothing to a lock that is already on its way", async () => {
 		const { control, calls } = rig({ "lock.front_door": "unlocking" });
-		expect(await control.run(front, action(front, "unlock"))).toMatchObject({
+		expect(await control.run(front, action(front, "unlock"), signal)).toMatchObject({
 			outcome: "not-attempted",
 			reason: "under-way",
 			before: "unlocking",
@@ -242,7 +247,7 @@ describe("an action that doesn't finish cleanly", () => {
 			{ "lock.front_door": "locked" },
 			{ "lock.front_door": [{ afterMs: 500, state: "unlocking" }] },
 		);
-		const result = await control.run(front, action(front, "unlock"));
+		const result = await control.run(front, action(front, "unlock"), signal);
 		expect(result).toMatchObject({ outcome: "in-progress", before: "locked", after: "unlocking" });
 		expect(result.durationMs).toBeGreaterThanOrEqual(8000);
 		expect(calls).toHaveLength(1);
@@ -250,7 +255,7 @@ describe("an action that doesn't finish cleanly", () => {
 
 	it("reports no change when nothing happened by the time limit", async () => {
 		const { control } = rig({ "light.lamp": "off" });
-		const result = await control.run(lamp, action(lamp, "on"));
+		const result = await control.run(lamp, action(lamp, "on"), signal);
 		expect(result).toMatchObject({ outcome: "no-change", before: "off", after: "off" });
 		expect(result.durationMs).toBeGreaterThanOrEqual(8000);
 	});
@@ -260,7 +265,7 @@ describe("an action that doesn't finish cleanly", () => {
 			{ "lock.front_door": "locked" },
 			{ "lock.front_door": [{ afterMs: 1000, state: "jammed" }] },
 		);
-		const result = await control.run(front, action(front, "unlock"));
+		const result = await control.run(front, action(front, "unlock"), signal);
 		expect(result).toMatchObject({ outcome: "failed", before: "locked", after: "jammed" });
 		expect(result.durationMs).toBeLessThan(8000);
 	});
@@ -270,7 +275,7 @@ describe("an action that doesn't finish cleanly", () => {
 			{ "light.lamp": "off" },
 			{ "light.lamp": [{ afterMs: 500, state: "unavailable" }] },
 		);
-		expect(await gone.control.run(lamp, action(lamp, "on"))).toMatchObject({
+		expect(await gone.control.run(lamp, action(lamp, "on"), signal)).toMatchObject({
 			outcome: "failed",
 			after: "unavailable",
 		});
@@ -278,7 +283,7 @@ describe("an action that doesn't finish cleanly", () => {
 			{ "light.lamp": "off" },
 			{ "light.lamp": [{ afterMs: 500, state: null }] },
 		);
-		expect(await vanished.control.run(lamp, action(lamp, "on"))).toMatchObject({
+		expect(await vanished.control.run(lamp, action(lamp, "on"), signal)).toMatchObject({
 			outcome: "failed",
 			after: "unavailable",
 		});
@@ -286,7 +291,7 @@ describe("an action that doesn't finish cleanly", () => {
 
 	it("leaves the time limit to the options", async () => {
 		const { control } = rig({ "light.lamp": "off" }, {}, { timeoutMs: 2000 });
-		expect((await control.run(lamp, action(lamp, "on"))).durationMs).toBeLessThan(3000);
+		expect((await control.run(lamp, action(lamp, "on"), signal)).durationMs).toBeLessThan(3000);
 		expect(control.timeoutMs).toBe(2000);
 	});
 });
@@ -297,10 +302,12 @@ describe("when Home Assistant fails", () => {
 		home.getStates.mockRejectedValueOnce(
 			new HomeUnavailableError("I can't reach Home Assistant right now."),
 		);
-		await expect(control.run(lamp, action(lamp, "on"))).rejects.toThrow(HomeUnavailableError);
+		await expect(control.run(lamp, action(lamp, "on"), signal)).rejects.toThrow(
+			HomeUnavailableError,
+		);
 		expect(calls).toEqual([]);
 		// And it isn't stuck: a later run works.
-		expect(outcome(await control.run(lamp, action(lamp, "on")))).toBe("no-change");
+		expect(outcome(await control.run(lamp, action(lamp, "on"), signal))).toBe("no-change");
 	});
 
 	it("doesn't poll or retry when Home Assistant refuses the call", async () => {
@@ -308,7 +315,7 @@ describe("when Home Assistant fails", () => {
 		home.callService.mockRejectedValueOnce(
 			new HomeRequestError("Home Assistant couldn't do that.", "not_found"),
 		);
-		expect(await control.run(lamp, action(lamp, "on"))).toMatchObject({
+		expect(await control.run(lamp, action(lamp, "on"), signal)).toMatchObject({
 			outcome: "rejected",
 			before: "off",
 		});
@@ -321,7 +328,7 @@ describe("when Home Assistant fails", () => {
 		home.callService.mockRejectedValueOnce(
 			new HomeUnavailableError("I can't reach Home Assistant right now."),
 		);
-		expect(await control.run(lamp, action(lamp, "on"))).toMatchObject({
+		expect(await control.run(lamp, action(lamp, "on"), signal)).toMatchObject({
 			outcome: "unconfirmed",
 			before: "off",
 		});
@@ -342,7 +349,7 @@ describe("when Home Assistant fails", () => {
 					]),
 			)
 			.mockRejectedValueOnce(new HomeUnavailableError("I can't reach Home Assistant right now."));
-		expect(await control.run(lamp, action(lamp, "on"))).toMatchObject({
+		expect(await control.run(lamp, action(lamp, "on"), signal)).toMatchObject({
 			outcome: "unconfirmed",
 			before: "off",
 		});
@@ -357,8 +364,8 @@ describe("one at a time", () => {
 			{ "light.lamp": [{ afterMs: 500, state: "on" }] },
 		);
 		const [a, b] = await Promise.all([
-			control.run(lamp, action(lamp, "on")),
-			control.run(lamp, action(lamp, "on")),
+			control.run(lamp, action(lamp, "on"), signal),
+			control.run(lamp, action(lamp, "on"), signal),
 		]);
 		expect([a.outcome, b.outcome].sort()).toEqual(["done", "not-attempted"]);
 		const refused = [a, b].find((r) => r.outcome === "not-attempted");
@@ -372,22 +379,24 @@ describe("one at a time", () => {
 			{ "light.lamp": [{ afterMs: 0, state: "on" }] },
 			{ cooldownMs: 3000 },
 		);
-		expect(outcome(await control.run(lamp, action(lamp, "on")))).toBe("done");
+		expect(outcome(await control.run(lamp, action(lamp, "on"), signal))).toBe("done");
 		set("light.lamp", "off");
-		expect(await control.run(lamp, action(lamp, "on"))).toMatchObject({
+		expect(await control.run(lamp, action(lamp, "on"), signal)).toMatchObject({
 			outcome: "not-attempted",
 			reason: "cooldown",
 		});
 		advance(3000);
-		expect(outcome(await control.run(lamp, action(lamp, "on")))).toBe("done");
+		expect(outcome(await control.run(lamp, action(lamp, "on"), signal))).toBe("done");
 		expect(calls).toHaveLength(2);
 	});
 
 	it("starts the cool-down even when the action didn't work out", async () => {
 		const { control, home } = rig({ "light.lamp": "off" });
 		home.callService.mockRejectedValueOnce(new HomeRequestError("no", "x"));
-		await control.run(lamp, action(lamp, "on"));
-		expect(await control.run(lamp, action(lamp, "on"))).toMatchObject({ reason: "cooldown" });
+		await control.run(lamp, action(lamp, "on"), signal);
+		expect(await control.run(lamp, action(lamp, "on"), signal)).toMatchObject({
+			reason: "cooldown",
+		});
 	});
 
 	it("doesn't let one device hold up another", async () => {
@@ -399,8 +408,8 @@ describe("one at a time", () => {
 			},
 		);
 		const results = await Promise.all([
-			control.run(lamp, action(lamp, "on")),
-			control.run(front, action(front, "unlock")),
+			control.run(lamp, action(lamp, "on"), signal),
+			control.run(front, action(front, "unlock"), signal),
 		]);
 		expect(results.map(outcome)).toEqual(["done", "done"]);
 		expect(calls).toHaveLength(2);
@@ -418,7 +427,7 @@ describe("defaults", () => {
 		try {
 			const { home } = rig({ "light.lamp": "on" });
 			const control = new DeviceControl({ home, pollMs: 100, timeoutMs: 250 });
-			const running = control.run(lamp, action(lamp, "toggle"));
+			const running = control.run(lamp, action(lamp, "toggle"), signal);
 			await vi.advanceTimersByTimeAsync(1000);
 			expect(outcome(await running)).toBe("no-change");
 		} finally {

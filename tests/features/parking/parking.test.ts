@@ -426,9 +426,7 @@ describe("the gate", () => {
 		const t = withSpots({ gate });
 		const parked = await t.book("2h");
 		expect(main(parked)).toContain('Park in **"ours"**');
-		expect(main(parked)).toContain(
-			"⚠️ The gate didn't open. Press **Open the gate** to try once more.",
-		);
+		expect(main(parked)).toContain("⚠️ The gate may have opened. Check it before trying again.");
 		expect(gate.open).toHaveBeenCalledTimes(1);
 		expect(t.reporter.captureBackground).toHaveBeenCalledWith(expect.any(Error), "parking");
 		expect(t.bookings.all()).toHaveLength(1);
@@ -462,6 +460,7 @@ describe("the gate", () => {
 		expect(gateLine({ opened: false, reason: "off" })).toBe(
 			"Opening doors from Pixel is switched off right now, so open the gate the usual way.",
 		);
+		expect(gateLine({ opened: false, reason: "cancelled" })).toContain("before I could send");
 		expect(gateLine({ opened: false, reason: "failed" })).toContain("didn't open");
 	});
 });

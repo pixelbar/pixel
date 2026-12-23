@@ -88,6 +88,8 @@ function setup(registry = REGISTRY, ops = nodeFileOps) {
 	const commands = new CommandRegistry({ capabilities: registry });
 	commands.register(
 		createAdminFeature({
+			env: "local",
+			directMessages: { send: vi.fn() },
 			version: "1",
 			startedAt: new Date(),
 			access: store,

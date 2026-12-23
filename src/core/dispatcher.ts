@@ -294,6 +294,7 @@ export class Dispatcher {
 			return privateText(MESSAGES.rateLimited);
 		}
 
+		const signal = definition.operationSignal?.();
 		const principal = await identity.resolve(actor);
 		// A subcommand sits behind its group, so every gate must pass.
 		for (const access of gates) {
@@ -348,6 +349,7 @@ export class Dispatcher {
 					principal,
 					logger: log,
 					availableCommands: this.#available(principal),
+					signal,
 				});
 			// Whatever is reported while the command runs is traced to the person who ran it.
 			const reply = await (reporter.withContext
@@ -400,6 +402,7 @@ export class Dispatcher {
 			return refused(MESSAGES.rateLimited);
 		}
 
+		const signal = definition.operationSignal?.();
 		const principal = await identity.resolve(actor);
 		const decision = checkAccess(definition.access, principal);
 		if (!decision.allowed) {
@@ -438,6 +441,7 @@ export class Dispatcher {
 					channels: valid.channels,
 					principal,
 					logger: log,
+					signal,
 				});
 			const context = { command: request.action, feature, principal };
 			const result = await (reporter.withContext ? reporter.withContext(context, run) : run());
