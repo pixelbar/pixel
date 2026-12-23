@@ -6,7 +6,7 @@
  * Tier and capabilities only: notes are free text about a person and stay out of logs,
  * so a change to a note alone isn't an access change.
  */
-import { parseAdmins, parseMembers } from "../src/services/access-config.ts";
+import { checkPendingRoles, parseAdmins, parseMembers } from "../src/services/access-config.ts";
 
 type Summary = { tier: string; capabilities: string[]; revoked: string[] };
 
@@ -39,6 +39,7 @@ const targetOf = (ids: readonly string[]) => ids.join(",");
 export function membersAudit(before: string | undefined, after: string): AuditEntry[] {
 	const old = before === undefined ? undefined : parseMembers(before, "members.yaml (live)");
 	const next = parseMembers(after, "members.yaml");
+	if (old) checkPendingRoles(old.members, next.members);
 	const out: AuditEntry[] = [];
 	const matched = new Set<Person>();
 	for (const person of next.members) {

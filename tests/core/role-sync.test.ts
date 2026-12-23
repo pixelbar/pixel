@@ -226,7 +226,13 @@ describe("RoleSync", () => {
 			chat: "group",
 		};
 		expect(access.apply).toHaveBeenCalledWith(
-			{ kind: "set-tier", id: BOB, tier: "guest", reason: "Discord role removed" },
+			{
+				kind: "set-tier",
+				id: BOB,
+				tier: "guest",
+				fromRoles: { tier: "member", ids: [`discord:${BOB}`] },
+				reason: "Discord role removed",
+			},
 			by,
 		);
 		expect(access.apply).toHaveBeenCalledWith(
@@ -234,6 +240,7 @@ describe("RoleSync", () => {
 				kind: "set-tier",
 				id: ADA,
 				tier: "member",
+				fromRoles: null,
 				defaultNote: "user1",
 				reason: "Has the member role",
 			},
@@ -274,6 +281,18 @@ describe("RoleSync", () => {
 		expect(access.apply).not.toHaveBeenCalled();
 		// Within two runs of now.
 		expect(roles.appliedSince).toHaveBeenCalledWith(ADA, 1_000_000 - 120_000);
+	});
+
+	it("checks recent and failed pushes on the second ID too", async () => {
+		for (const option of ["applied", "pushFailed"]) {
+			const { sync, access } = setup(
+				[{ ids: [ADA, ALT], tier: "guest" }],
+				ok(holder(ALT, "member")),
+				{ [option]: (id: string) => id === ALT },
+			);
+			expect(await sync.run()).toMatchObject({ skipped: 1 });
+			expect(access.apply).not.toHaveBeenCalled();
+		}
 	});
 
 	it("skips someone whose last push Discord didn't take, however long ago", async () => {

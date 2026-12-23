@@ -39,6 +39,17 @@ const MEMBERS = members(`  - ids: ["discord:${IDS.member}"]
 `);
 
 describe("loadAccessConfig", () => {
+	it.each([
+		"false",
+		"{}",
+		"{revision: invalid, tiers: [member]}",
+		"{revision: 00000000-0000-4000-8000-000000000001, tiers: [friend, friend]}",
+		"{revision: 00000000-0000-4000-8000-000000000001, tiers: [admin]}",
+	])("rejects malformed pending reconciliation data (%s)", (value) => {
+		write(ADMINS, `${MEMBERS}    pendingRoles: ${value}\n`);
+		expect(() => loadAccessConfig(paths)).toThrow(/pendingRoles/);
+	});
+
 	it("loads valid files", () => {
 		write(ADMINS, MEMBERS);
 		const config = loadAccessConfig(paths);

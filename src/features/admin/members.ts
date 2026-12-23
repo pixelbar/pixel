@@ -9,7 +9,7 @@ import {
 	type MemberTier,
 } from "../../core/ports/access-store.ts";
 import type { RoleMirror } from "../../core/role-mirror.ts";
-import { inspectionField, mirrorLine, mirrorReason, wantedFor } from "./roles.ts";
+import { inspectionField, pushLine, pushRoles, wantedFor } from "./roles.ts";
 
 /**
  * `/admin` → People → **Change level…** and `/admin` → People → **Look someone up…**: who is a member or friend. Both act
@@ -83,12 +83,8 @@ export function createLevelSubgroup(
 							principal,
 						)
 					: undefined;
-				const mirror = await roles.apply(
-					target.id,
-					level,
-					mirrorReason(changed ? "Set to" : "Synced to", level, principal),
-				);
-				const roleLine = mirrorLine(mirror, "change");
+				const mirror = await pushRoles(access, roles, target.id, principal, result?.after);
+				const roleLine = pushLine(mirror, "change");
 
 				if (!result) {
 					const already = `${describe(target)} is already set to ${TIER_LABELS[level]}.`;
@@ -104,7 +100,7 @@ export function createLevelSubgroup(
 					embeds: [
 						{
 							title: "Access level changed",
-							accent: "positive",
+							accent: mirror.warning ? "warning" : "positive",
 							fields: [
 								{ name: "Person", value: describe(target) },
 								{ name: "Before", value: TIER_LABELS[before?.tier ?? "guest"], inline: true },
@@ -198,6 +194,15 @@ export function createLevelSubgroup(
 								...(record?.note ? [{ name: "Note", value: inlineCode(record.note, 300) }] : []),
 
 								...(rolesField ? [rolesField] : []),
+								...(record?.pendingRoles
+									? [
+											{
+												name: "Role imports paused",
+												value:
+													"Use **Sync their Discord roles** to confirm the level for all linked accounts.",
+											},
+										]
+									: []),
 							],
 						},
 					],

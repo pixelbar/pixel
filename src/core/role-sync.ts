@@ -20,8 +20,7 @@ import type { HolderList, MirroredTier, RoleHolder, RoleMirror } from "./role-mi
  *  - a tier whose role isn't mapped is left alone;
  *  - someone whose roles Pixel pushed since the run started, or just before, is skipped,
  *    and so is anyone whose level changed in Pixel after the plan was made;
- *  - someone whose last push Discord didn't take is skipped until one does (`/admin` → Discord roles → **Sync everyone**),
- *    so an admin's change isn't undone by roles Pixel couldn't set;
+ *  - a pending admin change survives restarts and protects all the person's IDs;
  *  - more than `MAX_DEMOTIONS` removals in one run are all held back and reported,
  *    since that looks like a mistake (a role cleared, or the sync turned on before
  *    `/admin` → Discord roles → **Sync everyone** brought Discord into line).
@@ -170,7 +169,8 @@ export class RoleSync {
 			return list;
 		}
 
-		const plan = planSync(this.#access.view, list.managed, list.people);
+		const view = this.#access.view;
+		const plan = planSync(view, list.managed, list.people);
 		const by: PlatformActor = {
 			platform: "discord",
 			userId: list.self,
@@ -180,11 +180,14 @@ export class RoleSync {
 		let applied = 0;
 		let skipped = 0;
 		for (const change of plan.changes) {
-			const now = this.#access.view.records.get(change.userId)?.tier ?? "none";
+			const planned = view.records.get(change.userId);
+			const now = this.#access.view.records.get(change.userId);
+			const ids = planned ? discordIds(planned.ids) : [change.userId];
 			if (
-				now !== change.from ||
-				this.#roles.appliedSince(change.userId, since) ||
-				this.#roles.pushFailed(change.userId)
+				planned?.pendingRoles ||
+				now?.pendingRoles ||
+				(now?.tier ?? "none") !== change.from ||
+				ids.some((id) => this.#roles.appliedSince(id, since) || this.#roles.pushFailed(id))
 			) {
 				skipped++;
 				continue;
@@ -195,6 +198,7 @@ export class RoleSync {
 						kind: "set-tier",
 						id: change.userId,
 						tier: change.to,
+						fromRoles: planned ? { tier: planned.tier, ids: planned.ids } : null,
 						...(change.username ? { defaultNote: change.username } : {}),
 						reason: change.to === "guest" ? "Discord role removed" : `Has the ${change.to} role`,
 					},

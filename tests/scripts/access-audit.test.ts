@@ -57,6 +57,21 @@ describe("membersAudit", () => {
 		expect(membersAudit(before, after)).toEqual([]);
 	});
 
+	it("allows unrelated edits but rejects dropping or moving a pending role change on push", () => {
+		const hold =
+			"    pendingRoles: {revision: 00000000-0000-4000-8000-000000000001, tiers: [member]}\n";
+		const before = members(person(A, "guest", hold));
+		expect(membersAudit(before, `${before}    note: updated\n`)).toEqual([]);
+		for (const after of [
+			members(person(A, "guest")),
+			before.replace(A, B),
+			before.replace("guest", "friend"),
+			before.replace("[member]", "[friend]"),
+		]) {
+			expect(() => membersAudit(before, after)).toThrow(/pendingRoles/);
+		}
+	});
+
 	it("records a revocation as a capability change, and shows it", () => {
 		const before = members(person(A, "member"));
 		const after = members(person(A, "member", "    revoked: [ha-lights]\n"));

@@ -121,6 +121,12 @@ export function auditReason(reason: string): string {
 }
 
 const NOT_IN_SERVER = "that person isn't in the Discord server";
+const INCOMPLETE_ROLES = "Discord didn't return a complete list of roles";
+
+// Missing role data must never look like confirmation that an account holds none.
+function validRoleIds(value: unknown): value is string[] {
+	return Array.isArray(value) && value.every((id) => typeof id === "string" && SNOWFLAKE.test(id));
+}
 
 /** A safe sentence for a Discord API error we know how to explain, otherwise undefined. */
 export function describeDiscordError(error: unknown): string | undefined {
@@ -264,6 +270,9 @@ export class DiscordRoleMirror implements MirrorBackend {
 		let members: DiscordMember[];
 		try {
 			members = await this.#allMembers();
+			if (members.some((member) => !validRoleIds(member.roles))) {
+				return { kind: "failed", reason: INCOMPLETE_ROLES };
+			}
 		} catch (error) {
 			const code =
 				typeof error === "object" && error !== null
@@ -320,7 +329,7 @@ export class DiscordRoleMirror implements MirrorBackend {
 			const member = (await this.#rest.get(Routes.guildMember(this.#guildId, userId))) as {
 				roles: string[];
 			};
-			return new Set(member.roles);
+			return validRoleIds(member.roles) ? new Set(member.roles) : INCOMPLETE_ROLES;
 		} catch (error) {
 			const known = describeDiscordError(error);
 			if (!known) throw error;

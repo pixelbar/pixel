@@ -97,6 +97,26 @@ describe("buildCore", () => {
 		expect(result.private).toBe(true);
 	});
 
+	it.each([
+		{ sync: false, member: "member", pending: false },
+		{ sync: true, member: undefined, pending: false },
+		{ sync: true, member: "member", pending: true },
+	])(
+		"protects only mapped changes with inbound sync enabled ($sync, $member)",
+		async ({ sync, member, pending }) => {
+			config.discord.roleSync = sync;
+			config.discord.roles = { member, friend: "friend" };
+			const bot = () => buildCore(config, silentLogger, nullErrorReporter);
+			const { dispatcher } = bot();
+			// No backend yet. A restart can happen before the very first push.
+			const target = { id: IDS.member, displayName: "Someone", isBot: false };
+			const result = await runAdmin(dispatcher, "set-level", { level: "guest" }, target);
+			expect(result.private).toBe(true);
+			expect(!!bot().access.view.records.get(IDS.member)?.pendingRoles).toBe(pending);
+			if (pending) expect(JSON.stringify(result.reply)).toContain("Role imports are paused");
+		},
+	);
+
 	it("restores the last door setting after repeated restarts without a shutdown hook", () => {
 		const bot = () => buildCore(config, silentLogger, nullErrorReporter);
 		const first = bot();

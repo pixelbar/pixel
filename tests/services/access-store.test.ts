@@ -94,6 +94,53 @@ beforeEach(() => {
 
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
+describe("role reconciliation", () => {
+	const synced = () =>
+		FileAccessStore.open({
+			paths: { adminsFile: join(dir, "admins.yaml"), membersFile },
+			logger: logger(),
+			reporter,
+			roleSync: true,
+			mappedTiers: ["member"],
+		});
+	it("survives a stop before Discord is called and checks the file again on import", async () => {
+		const stale = synced();
+		const { after } = await synced().apply({ kind: "set-tier", id: IDS.member, tier: "guest" }, by);
+		expect(after.pendingRoles?.tiers).toEqual(["member"]);
+		expect(synced().view.records.get(IDS.member)).toEqual(after);
+		await expect(
+			stale.apply(
+				{
+					kind: "set-tier",
+					id: IDS.member,
+					tier: "member",
+					fromRoles: { tier: "guest", ids: after.ids },
+				},
+				by,
+			),
+		).rejects.toThrow(/Skipping/);
+		await expect(
+			open().apply({ kind: "confirm-roles", id: IDS.member, expected: after }, by),
+		).rejects.toThrow(/mapping/);
+		expect(synced().view.records.get(IDS.member)).toEqual(after);
+	});
+
+	it("preserves unrelated hand edits and refuses a hand edit removing a hold", async () => {
+		const store = synced();
+		const { after } = await store.apply({ kind: "set-tier", id: NEW_ID, tier: "member" }, by);
+		const pending = read();
+		writeFileSync(membersFile, MEMBERS);
+		await expect(store.reload(by)).rejects.toThrow(/pendingRoles/);
+		writeFileSync(membersFile, pending.replace("paid yearly", "updated note"));
+		await store.apply({ kind: "set-capabilities", id: NEW_ID, grant: ["openr"] }, by);
+		expect(store.view.records.get(NEW_ID)?.pendingRoles).toEqual(after.pendingRoles);
+		await store.apply({ kind: "confirm-roles", id: NEW_ID, expected: after }, by);
+		expect(read()).toContain("updated note # keep this");
+		expect(read()).toContain("openr");
+		expect(read()).not.toContain("pendingRoles");
+	});
+});
+
 describe("opening", () => {
 	it("loads both files", () => {
 		const store = open();

@@ -17,7 +17,7 @@
 | Core: commands, access, dispatcher, registry, announcer     | Telegram, other interactive adapters                |
 | Discord adapter (interactive + publisher + calendar)        | Account linking across platforms                    |
 | Mastodon publisher (outbound toots; no input)               | Bluesky and other outbound publishers               |
-| Tiers from `config/admins.yaml` and `config/members.yaml`   | Reading Discord roles (never: roles are only mirrored to) |
+| Tiers from `config/admins.yaml` and `config/members.yaml`, with optional two-way role sync ([ADR 0020](adr/0020-two-way-role-sync.md)) | Reading Discord roles to authorise a command |
 | SpaceAPI status, Discord events, info, help, whoami         | A database (none: access, schedules and planned linking are files) |
 | Sentry, pino, `just`, CI, Terraform bootstrap + `dev` + `prod` stacks | Stop-then-start overlap (#11) |
 

@@ -24,7 +24,7 @@ import { createOpenrSubgroup, describeOpenr, type OpenrAdminDeps } from "./openr
 import { createAdminPanel } from "./panel.ts";
 import type { ParkingAdminDeps } from "./parking.ts";
 import { createParkingAdmin } from "./parking-panel.ts";
-import { createRoleSubcommands, describeStates } from "./roles.ts";
+import { createRoleSubcommands, describeStates, pendingWarning } from "./roles.ts";
 
 export type AdminDeps = {
 	env: string;
@@ -101,7 +101,10 @@ export function createAdminFeature(deps: AdminDeps): Feature {
 							inline: true,
 						},
 						{ name: "Access lists", value: describeCounts(deps.access.view.counts) },
-						{ name: "Discord roles", value: describeStates(await deps.roles.states()) },
+						{
+							name: "Discord roles",
+							value: describeStates(await deps.roles.states()) + pendingWarning(deps.access.view),
+						},
 						{
 							name: "Home Assistant",
 							value: describeHome(deps.home.status(), deps.homeDevices),
