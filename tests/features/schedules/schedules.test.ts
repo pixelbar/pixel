@@ -110,6 +110,7 @@ function setup(options: { check?: ChannelCheck } = {}) {
 	const attendance = new AttendanceStore({ logger: silentLogger });
 	const clock = { now: NOW };
 	const poster = {
+		visibleChannels: vi.fn(async (_ref: string) => new Set([CHANNEL, OTHER_CHANNEL])),
 		check: vi.fn(
 			async (_id: string, _post: ChannelPost): Promise<ChannelCheck> =>
 				options.check ?? { ok: true, name: "general" },
@@ -415,11 +416,35 @@ describe("who may schedule", () => {
 });
 
 describe("the list", () => {
+	it("filters before counting, sorting and paging, including when a page is refreshed", async () => {
+		const { open, store, act, poster } = setup();
+		poster.visibleChannels.mockImplementation(
+			async (ref) => new Set([ref === `discord:${IDS.member}` ? CHANNEL : OTHER_CHANNEL]),
+		);
+		for (let i = 0; i < PAGE_SIZE; i++) add(store);
+		const before = (await open()).reply;
+		const hidden = add(store, {
+			name: "Secret first line",
+			channelId: OTHER_CHANNEL,
+			channelName: "staff",
+			paused: true,
+			createdBy: { ref: `discord:${OTHER_MEMBER}`, name: "Sam" },
+		});
+		expect((await open()).reply).toEqual(before);
+		expect(replyOf(await act(ACTIONS.home, { page: 1 }))).toEqual(before);
+		const theirs = (await open(OTHER_MEMBER)).reply;
+		expect(said(theirs.embeds?.[0])).toContain("**1** scheduled · **1** yours · **1** paused");
+		expect(selectOf(theirs, "Choose a schedule…")?.options.map((o) => o.value)).toEqual([
+			hidden.id,
+		]);
+		expect(poster.visibleChannels).toHaveBeenCalledTimes(4);
+	});
+
 	it("says when nothing is scheduled, and offers only the New buttons", async () => {
 		const { open } = setup();
 		const { reply } = await open();
 		expect(reply.private).toBe(true);
-		expect(said(reply.embeds?.[0])).toContain("Nothing is scheduled yet");
+		expect(said(reply.embeds?.[0])).toContain("No schedules to show");
 		expect(labels(reply)).toEqual(["New message", "New poll", "New attendance poll"]);
 		expect(button(reply, "New message")?.style).toBe("primary");
 	});
@@ -1397,12 +1422,71 @@ describe("a schedule's panel", () => {
 		expect(button(reply, "Delete")?.style).toBe("danger");
 	});
 
-	it("shows someone else's read-only, and says why", async () => {
-		const { panel, store } = setup();
+	it("shares a visible preview read-only and rechecks access when opening a stale list", async () => {
+		const { panel, open, click, poster, store } = setup();
 		const { id } = add(store, { createdBy: { ref: `discord:${OTHER_MEMBER}`, name: "Sam" } });
-		const reply = replyOf(await panel(id));
+		const list = (await open()).reply;
+		const reply = replyOf(await click(list, "Choose a schedule…", [id]));
+		expect(reply.text).toBe("Pizza night tonight!");
 		expect(said(reply.embeds?.[0])).toContain("Made by Sam. Only they can change it.");
 		expect(labels(reply)).toEqual(["← All schedules"]);
+		poster.visibleChannels.mockResolvedValue(new Set());
+		const denied = replyOf(await click(list, "Choose a schedule…", [id]));
+		expect(denied.private).toBe(true);
+		expect(said(denied.embeds?.[0])).toContain(SCHEDULE_MESSAGES.scheduleGone);
+		expect(denied).toEqual(replyOf(await panel("absent")));
+		expect(JSON.stringify(denied)).not.toMatch(/Pizza|Sam|general/);
+		expect(labels(denied)).toEqual(["← All schedules"]);
+	});
+
+	it.each(["reminder", "results"])(
+		"hides the entire poll if its %s channel is missing",
+		async (destination) => {
+			const { panel, store, open, poster } = setup();
+			const empty = (await open(OTHER_MEMBER)).reply;
+			const linked = { channelId: OTHER_CHANNEL, channelName: "restricted" };
+			const { id } = add(store, {
+				name: "Secret question",
+				post: {
+					kind: "attendance",
+					question: "Secret question?",
+					answers: [{ label: "Private answer", counts: true }],
+					durationHours: 24,
+				},
+				...(destination === "reminder"
+					? { reminder: { ...linked, at: "15:00" } }
+					: { results: { ...linked, statusText: "Internal", closedText: "Classified" } }),
+			});
+			expect(JSON.stringify(replyOf(await panel(id, OTHER_MEMBER)))).toContain("Private answer");
+			poster.visibleChannels.mockResolvedValue(new Set([CHANNEL]));
+			expect((await open(OTHER_MEMBER)).reply).toEqual(empty);
+			expect(await panel(id, OTHER_MEMBER)).toEqual(await panel("absent", OTHER_MEMBER));
+			expect(JSON.stringify(replyOf(await panel(id)))).not.toMatch(
+				/Secret|Private answer|restricted|general|Ada/,
+			);
+		},
+	);
+
+	it("fails closed on a lookup error and never reuses a previous answer", async () => {
+		const { panel, store, open, poster } = setup();
+		const { id } = add(store);
+		expect(replyOf(await panel(id, OTHER_MEMBER)).text).toBe("Pizza night tonight!");
+		poster.visibleChannels.mockRejectedValue(new Error("secret failure"));
+		const list = (await open(OTHER_MEMBER)).reply;
+		expect(list.private).toBe(true);
+		expect(said(list.embeds?.[0])).toContain(SCHEDULE_MESSAGES.lookupFailed);
+		expect(JSON.stringify(list)).not.toMatch(/secret failure|Pizza|general|Ada|scheduled ·/);
+		expect(await panel(id, OTHER_MEMBER)).toEqual(await panel("absent", OTHER_MEMBER));
+	});
+
+	it("checks the latest schedule after waiting for Discord", async () => {
+		const { panel, store, poster } = setup();
+		const { id } = add(store);
+		poster.visibleChannels.mockImplementationOnce(async () => {
+			store.update(id, { channelId: OTHER_CHANNEL });
+			return new Set([CHANNEL]);
+		});
+		expect(await panel(id, OTHER_MEMBER)).toEqual(await panel("absent", OTHER_MEMBER));
 	});
 
 	it("shows a poll as its question and answers", async () => {
@@ -1447,6 +1531,64 @@ describe("a schedule's panel", () => {
 });
 
 describe("pausing, resuming and deleting", () => {
+	it("lets only the owner find and confirm deletion without revealing an unavailable post", async () => {
+		const { open, store, act, click, poster } = setup();
+		const { id } = add(store);
+		for (let i = 0; i < PAGE_SIZE; i++) add(store);
+		const other = add(store, { createdBy: { ref: `discord:${OTHER_MEMBER}`, name: "Sam" } });
+		poster.visibleChannels.mockRejectedValue(new Error("offline"));
+		const list = (await open()).reply;
+		expect(selectOf(list, "Choose a schedule…")).toBeUndefined();
+		const choices = replyOf(await click(list, "Delete an unavailable schedule…"));
+		const selects = controlsOf(choices).filter((c) => c.kind === "select");
+		expect(selects.map((s) => s.options.length)).toEqual([PAGE_SIZE, 1]);
+		expect(selects[0]?.options[0]?.description).toContain("Created");
+		expect(JSON.stringify(choices)).not.toContain(other.id);
+		const confirm = replyOf(await click(choices, "Choose one to delete…", [id]));
+		expect(labels(confirm)).toEqual(["Delete schedule", "Cancel"]);
+		expect(button(confirm, "Delete schedule")?.style).toBe("danger");
+		for (const action of [ACTIONS.delete, ACTIONS.confirmDelete]) {
+			expect(await act(action, { id }, { userId: OTHER_MEMBER })).toEqual(
+				await act(ACTIONS.open, { id: "absent" }),
+			);
+		}
+		expect(store.get(id)).toBeDefined();
+		const result = replyOf(await click(confirm, "Delete schedule"));
+		expect(store.get(id)).toBeUndefined();
+		expect(store.get(other.id)).toBeDefined();
+		for (const reply of [list, choices, confirm, result]) {
+			expect(reply.private).toBe(true);
+			expect(JSON.stringify(reply)).not.toMatch(/Pizza|general|Sam|Ada|offline|scheduled ·/);
+		}
+	});
+
+	it("redacts stale owner controls, including a draft moved away from its original channel", async () => {
+		const { store, panel, click, submit, poster } = setup();
+		const { id } = add(store);
+		const detail = replyOf(await panel(id));
+		const form = formOf(await click(detail, "Edit"));
+		const draft = replyOf(
+			await submit(
+				form,
+				{ when: "wed 19:00", repeat: "once", text: "Pizza changed" },
+				{ channel: channel({}, OTHER_CHANNEL) },
+			),
+		);
+		const confirm = replyOf(await click(detail, "Delete"));
+		poster.visibleChannels.mockResolvedValue(new Set([OTHER_CHANNEL]));
+		const denied = replyOf(await panel(id));
+		expect(labels(denied)).toEqual(["Delete", "← All schedules"]);
+		for (const label of ["Edit", "Pause"])
+			expect(replyOf(await click(detail, label))).toEqual(denied);
+		for (const label of ["Edit details", "Save", "Cancel"])
+			expect(replyOf(await click(draft, label))).toEqual(denied);
+		expect(store.get(id)).toMatchObject({ paused: false, channelId: CHANNEL });
+		expect(replyOf(await click(confirm, "Cancel"))).toEqual(denied);
+		const result = replyOf(await click(confirm, "Delete schedule"));
+		expect(JSON.stringify(result)).not.toContain("Pizza");
+		expect(store.get(id)).toBeUndefined();
+	});
+
 	it("pauses and resumes in place, and a paused one doesn't post", async () => {
 		const { panel, click, store, clock, tick, posted, info } = setup();
 		const { id } = add(store, { recurrence: { kind: "weekly", everyWeeks: 1, days: ["wed"] } });
@@ -1834,6 +1976,7 @@ describe("the background runner", () => {
 		const posts = new ChannelPosts();
 		const post = vi.fn(async () => ({ url: "https://discord.com/channels/1/2/3", messageId: "3" }));
 		posts.use({
+			visibleChannels: vi.fn(),
 			check: async () => ({ ok: true, name: "g" }),
 			post,
 			postAttendance: post,

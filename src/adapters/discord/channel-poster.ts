@@ -1,4 +1,5 @@
-import { type Client, PermissionFlagsBits } from "discord.js";
+import { ChannelType, type Client, PermissionFlagsBits } from "discord.js";
+import { splitRef } from "../../core/access.ts";
 import type {
 	AttendanceMessage,
 	ChannelCheck,
@@ -178,6 +179,29 @@ export function createDiscordPoster(client: Client<true>, guildId: string): Chan
 	}
 
 	return {
+		async visibleChannels(ref) {
+			const { platform, userId } = splitRef(ref);
+			const visible = new Set<string>();
+			if (platform !== "discord" || !/^\d{17,20}$/.test(userId)) return visible;
+
+			// Refresh the guild (including roles), the clicker's membership and channel
+			// overwrites. Only use channels returned this time, never cached deletions.
+			const guild = await client.guilds.fetch({ guild: guildId, force: true, withCounts: false });
+			const [member, channels] = await Promise.all([
+				guild.members.fetch({ user: userId, force: true }),
+				guild.channels.fetch(),
+			]);
+			for (const channel of channels.values()) {
+				if (
+					channel?.guildId === guildId &&
+					(channel.type === ChannelType.GuildText ||
+						channel.type === ChannelType.GuildAnnouncement) &&
+					channel.permissionsFor(member)?.has(PermissionFlagsBits.ViewChannel)
+				)
+					visible.add(channel.id);
+			}
+			return visible;
+		},
 		async check(channelId, post): Promise<ChannelCheck> {
 			const opened = await open(channelId, post);
 			return opened.ok

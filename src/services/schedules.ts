@@ -244,7 +244,7 @@ export class ScheduleStore {
 		this.#writable();
 		if (this.#schedules.length >= MAX_SCHEDULES) {
 			throw new ScheduleStoreError(
-				`There are already ${MAX_SCHEDULES} schedules. Delete one first.`,
+				"There's no room for another schedule. Delete one first or ask an admin for help.",
 			);
 		}
 		const full = { ...schedule, id: this.#newId() };

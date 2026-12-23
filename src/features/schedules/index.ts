@@ -112,6 +112,7 @@ const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "
 /** The actions behind `/schedule`'s buttons, select menus and forms. */
 export const ACTIONS = {
 	home: "schedule.home",
+	unavailable: "schedule.unavailable",
 	open: "schedule.open",
 	new: "schedule.new",
 	edit: "schedule.edit",
@@ -159,7 +160,8 @@ export const SCHEDULE_MESSAGES = {
 	emptyQuestion: "The question can't be empty.",
 	draftGone: "That draft has expired, so nothing was saved. Start again.",
 	saving: "That's already being saved.",
-	scheduleGone: "That schedule doesn't exist any more.",
+	scheduleGone: "That schedule is unavailable.",
+	lookupFailed: "I couldn't check channel access. Try again later.",
 	notYours: "Only the person who made a schedule can change it.",
 	cantResume: "Its time has passed while it was paused, so it can't be resumed. Delete it instead.",
 	badReminderTime: (zone: string) =>
@@ -424,8 +426,19 @@ export function createSchedulesFeature(deps: SchedulesDeps): Feature {
 	const owns = (schedule: Schedule, principal: Principal) =>
 		schedule.createdBy.ref === actorRef(principal);
 
-	function ownSchedule(ctx: ActionContext): Schedule {
-		const schedule = deps.store.get(String(ctx.args.id ?? ""));
+	function destinations(schedule: Schedule): string[] {
+		return [
+			schedule.channelId,
+			...(schedule.reminder ? [schedule.reminder.channelId] : []),
+			...(schedule.results ? [schedule.results.channelId] : []),
+		];
+	}
+
+	function canPreview(schedule: Schedule, visible: ReadonlySet<string> | undefined): boolean {
+		return visible !== undefined && destinations(schedule).every((id) => visible.has(id));
+	}
+
+	function ownSchedule(ctx: ActionContext, schedule: Schedule | undefined): Schedule {
 		if (!schedule) throw new UserFacingError(SCHEDULE_MESSAGES.scheduleGone);
 		if (!owns(schedule, ctx.principal)) {
 			ctx.logger.info(
@@ -472,8 +485,15 @@ export function createSchedulesFeature(deps: SchedulesDeps): Feature {
 		});
 	}
 
-	function home(principal: Principal, page = 0, notice?: string): Reply {
-		const all = sorted(deps.store.all());
+	type ScheduleContext = ActionContext & { visible: ReadonlySet<string> | undefined };
+
+	async function withVisibility(ctx: ActionContext): Promise<ScheduleContext> {
+		return { ...ctx, visible: await deps.posts.visibleChannels(actorRef(ctx.principal)) };
+	}
+
+	function home({ principal, visible }: ScheduleContext, page = 0, notice?: string): Reply {
+		const schedules = deps.store.all();
+		const all = sorted(schedules.filter((s) => canPreview(s, visible)));
 		const pages = Math.max(1, Math.ceil(all.length / PAGE_SIZE));
 		const current = Math.min(Math.max(0, page), pages - 1);
 		const shown = all.slice(current * PAGE_SIZE, (current + 1) * PAGE_SIZE);
@@ -481,12 +501,14 @@ export function createSchedulesFeature(deps: SchedulesDeps): Feature {
 		const paused = all.filter((s) => s.paused).length;
 		const lines = [
 			...(notice ? [notice, ""] : []),
-			all.length === 0
-				? "Nothing is scheduled yet. Make a message, a poll or an attendance poll with the buttons below."
-				: [
-						`**${all.length}** scheduled · **${mine}** yours${paused > 0 ? ` · **${paused}** paused` : ""}`,
-						"Choose one to see what it will post, change it or delete it.",
-					].join("\n"),
+			!visible
+				? SCHEDULE_MESSAGES.lookupFailed
+				: all.length === 0
+					? "No schedules to show. Make a message, a poll or an attendance poll with the buttons below."
+					: [
+							`**${all.length}** scheduled · **${mine}** yours${paused > 0 ? ` · **${paused}** paused` : ""}`,
+							"Choose one to see what it will post, change it or delete it.",
+						].join("\n"),
 			...(pages > 1 ? [`Page ${current + 1} of ${pages}.`] : []),
 			`Times are in ${zone}.`,
 		];
@@ -507,6 +529,9 @@ export function createSchedulesFeature(deps: SchedulesDeps): Feature {
 			button("New poll", ACTIONS.new, { kind: "poll" }),
 			button("New attendance poll", ACTIONS.new, { kind: "attendance" }),
 		]);
+		if (schedules.some((s) => owns(s, principal) && !canPreview(s, visible))) {
+			rows.push([button("Delete an unavailable schedule…", ACTIONS.unavailable)]);
+		}
 		if (pages > 1) {
 			rows.push([
 				button("‹ Previous", ACTIONS.home, { page: current - 1 }, "secondary", current === 0),
@@ -625,11 +650,55 @@ export function createSchedulesFeature(deps: SchedulesDeps): Feature {
 		return { embeds: [summary, pollPreviewEmbed(post)], private: true, controls: rows };
 	}
 
-	function confirmDelete(schedule: Schedule): Reply {
+	function unavailable(owned?: Schedule): Reply {
+		return {
+			private: true,
+			embeds: [{ title: SCHEDULE_MESSAGES.scheduleGone, accent: "warning" }],
+			controls: [
+				[
+					...(owned ? [button("Delete", ACTIONS.delete, { id: owned.id }, "danger")] : []),
+					button("← All schedules", ACTIONS.home),
+				],
+			],
+		};
+	}
+
+	/** Separate from the preview list. Only the owner sees the ID and creation time. */
+	function unavailableSchedules({ principal, visible }: ScheduleContext): Reply {
+		const hidden = deps.store.all().filter((s) => owns(s, principal) && !canPreview(s, visible));
+		if (!hidden.length) return unavailable();
+		const rows: ControlRow[] = [];
+		// At most 50 schedules, so at most two selects.
+		for (let i = 0; i < hidden.length; i += PAGE_SIZE) {
+			rows.push([
+				{
+					kind: "select",
+					placeholder: "Choose one to delete…",
+					call: call(ACTIONS.delete),
+					arg: "id",
+					options: hidden.slice(i, i + PAGE_SIZE).map((s) => ({
+						label: `Schedule ${s.id}`,
+						value: s.id,
+						description: `Created ${describeWhen(toLocal(new Date(s.createdAt), zone))} (${zone})`,
+					})),
+				},
+			]);
+		}
+		rows.push([button("← All schedules", ACTIONS.home)]);
+		return {
+			private: true,
+			text: "I can't show these schedules you made. Choose one by creation time to review the deletion. Nothing is deleted until you confirm.",
+			controls: rows,
+		};
+	}
+
+	function confirmDelete(schedule: Schedule, visible: boolean): Reply {
 		return {
 			embeds: [
 				{
-					title: `Delete ${escapeMarkdown(schedule.name)}?`,
+					title: visible
+						? `Delete ${escapeMarkdown(schedule.name)}?`
+						: `Delete schedule ${schedule.id}?`,
 					description: "It won't post again. This can't be undone.",
 					accent: "warning",
 				},
@@ -1162,8 +1231,8 @@ export function createSchedulesFeature(deps: SchedulesDeps): Feature {
 	}
 
 	/** Back to the home list, saying why, when a draft has gone. */
-	const draftGone = (ctx: ActionContext): ActionResult => ({
-		reply: home(ctx.principal, 0, `⚠️ ${SCHEDULE_MESSAGES.draftGone}`),
+	const draftGone = (ctx: ScheduleContext): ActionResult => ({
+		reply: home(ctx, 0, `⚠️ ${SCHEDULE_MESSAGES.draftGone}`),
 	});
 
 	// ── Saving ───────────────────────────────────────────────────────────
@@ -1217,7 +1286,7 @@ export function createSchedulesFeature(deps: SchedulesDeps): Feature {
 			deps.reporter.breadcrumb("schedule", `created ${schedule.id}`, { id: schedule.id });
 			return detail(schedule, ctx.principal, "✅ **Saved.**");
 		}
-		const schedule = ownSchedule({ ...ctx, args: { id: draft.editing } });
+		const schedule = ownSchedule(ctx, deps.store.get(draft.editing));
 		const updated = deps.store.update(schedule.id, {
 			post,
 			name,
@@ -1268,29 +1337,69 @@ export function createSchedulesFeature(deps: SchedulesDeps): Feature {
 	const onDraft = (
 		name: string,
 		options: readonly CommandOption[],
-		handler: (ctx: ActionContext, draft: Draft) => Promise<ActionResult> | ActionResult,
+		handler: (ctx: ScheduleContext, draft: Draft) => Promise<ActionResult> | ActionResult,
 	) =>
-		action(name, [draftId, ...options], (ctx) => {
+		action(name, [draftId, ...options], async (input) => {
+			// Forms, previews and Cancel can all redisplay saved text or destinations.
+			const ctx = await withVisibility(input);
+			const { visible } = ctx;
 			const draft = ownDraft(ctx);
-			return draft ? handler(ctx, draft) : draftGone(ctx);
+			if (!draft) return draftGone(ctx);
+			const schedule = draft.editing ? deps.store.get(draft.editing) : undefined;
+			const channels = [
+				...(draft.sourceChannels ?? []),
+				draft.channel?.id,
+				draft.reminder?.channel?.id,
+				draft.results?.channel.id,
+				...Object.values(ctx.channels).map((channel) => channel.id),
+			];
+			if (
+				!visible ||
+				channels.some((id) => id !== undefined && !visible.has(id)) ||
+				(schedule && (!owns(schedule, ctx.principal) || !canPreview(schedule, visible)))
+			) {
+				return {
+					reply: unavailable(schedule && owns(schedule, ctx.principal) ? schedule : undefined),
+				};
+			}
+			return handler(ctx, draft);
 		});
-	/** An action on a schedule; one that's gone goes back to the list. */
+	/** Read after the lookup so an edit or deletion during it takes effect immediately. */
 	const onSchedule = (
 		name: string,
-		handler: (ctx: ActionContext) => Promise<ActionResult> | ActionResult,
+		handler: (
+			ctx: ScheduleContext,
+			schedule: Schedule,
+			visible: boolean,
+		) => Promise<ActionResult> | ActionResult,
 	) =>
-		action(name, [id], (ctx) =>
-			deps.store.get(String(ctx.args.id))
-				? handler(ctx)
-				: { reply: home(ctx.principal, 0, `⚠️ ${SCHEDULE_MESSAGES.scheduleGone}`) },
-		);
+		action(name, [id], async (input) => {
+			const ctx = await withVisibility(input);
+			const schedule = deps.store.get(String(ctx.args.id));
+			if (!schedule) return { reply: unavailable() };
+			const allowed = canPreview(schedule, ctx.visible);
+			if (!allowed) {
+				if (!owns(schedule, ctx.principal)) return { reply: unavailable() };
+				if (name !== ACTIONS.delete && name !== ACTIONS.confirmDelete) {
+					return { reply: unavailable(schedule) };
+				}
+			}
+			return handler(ctx, name === ACTIONS.open ? schedule : ownSchedule(ctx, schedule), allowed);
+		});
 
 	const actions: ActionDefinition[] = [
-		action(ACTIONS.home, [{ name: "page", description: "Which page", type: "integer" }], (ctx) => ({
-			reply: home(ctx.principal, Number(ctx.args.page ?? 0)),
+		action(
+			ACTIONS.home,
+			[{ name: "page", description: "Which page", type: "integer" }],
+			async (ctx) => ({
+				reply: home(await withVisibility(ctx), Number(ctx.args.page ?? 0)),
+			}),
+		),
+		action(ACTIONS.unavailable, [], async (ctx) => ({
+			reply: unavailableSchedules(await withVisibility(ctx)),
 		})),
-		onSchedule(ACTIONS.open, (ctx) => ({
-			reply: detail(deps.store.get(String(ctx.args.id)) as Schedule, ctx.principal),
+		onSchedule(ACTIONS.open, (ctx, schedule) => ({
+			reply: detail(schedule, ctx.principal),
 		})),
 		action(
 			ACTIONS.new,
@@ -1320,14 +1429,14 @@ export function createSchedulesFeature(deps: SchedulesDeps): Feature {
 				return { form: detailsForm(draft) };
 			},
 		),
-		onSchedule(ACTIONS.edit, (ctx) => {
-			const schedule = ownSchedule(ctx);
+		onSchedule(ACTIONS.edit, (ctx, schedule) => {
 			const next = nextRun(schedule, zone, now());
 			if (!next) throw new UserFacingError(SCHEDULE_MESSAGES.nothingLeft);
 			const when = typedWhen(toLocal(next, zone));
 			const draft = drafts.create({
 				owner: actorRef(ctx.principal),
 				editing: schedule.id,
+				sourceChannels: destinations(schedule),
 				kind: schedule.post.kind,
 				// Picked again on the form, which says what the person may do there now.
 				when,
@@ -1632,19 +1741,17 @@ export function createSchedulesFeature(deps: SchedulesDeps): Feature {
 			return {
 				reply: schedule
 					? detail(schedule, ctx.principal, "Nothing was changed.")
-					: home(ctx.principal, 0, "Nothing was saved."),
+					: home(ctx, 0, "Nothing was saved."),
 			};
 		}),
-		onSchedule(ACTIONS.pause, (ctx) => {
-			const schedule = ownSchedule(ctx);
+		onSchedule(ACTIONS.pause, (ctx, schedule) => {
 			const paused = deps.store.update(schedule.id, { paused: true }) as Schedule;
 			ctx.logger.info({ event: "schedule.paused", id: schedule.id }, "paused a schedule");
 			return {
 				reply: detail(paused, ctx.principal, "⏸ **Paused.** It won't post until you resume it."),
 			};
 		}),
-		onSchedule(ACTIONS.resume, (ctx) => {
-			const schedule = ownSchedule(ctx);
+		onSchedule(ACTIONS.resume, (ctx, schedule) => {
 			// Counts from the same instant as the lastRunAt saved below, so it's the post it will make.
 			if (!nextRun(schedule, zone, now())) throw new UserFacingError(SCHEDULE_MESSAGES.cantResume);
 			// From now on: nothing missed while it was paused is posted.
@@ -1655,14 +1762,19 @@ export function createSchedulesFeature(deps: SchedulesDeps): Feature {
 			ctx.logger.info({ event: "schedule.resumed", id: schedule.id }, "resumed a schedule");
 			return { reply: detail(resumed, ctx.principal, "▶️ **Resumed.**") };
 		}),
-		onSchedule(ACTIONS.delete, (ctx) => ({ reply: confirmDelete(ownSchedule(ctx)) })),
-		onSchedule(ACTIONS.confirmDelete, (ctx) => {
-			const schedule = ownSchedule(ctx);
+		onSchedule(ACTIONS.delete, (_, schedule, visible) => ({
+			reply: confirmDelete(schedule, visible),
+		})),
+		onSchedule(ACTIONS.confirmDelete, (ctx, schedule, visible) => {
 			deps.store.remove(schedule.id);
 			ctx.logger.info({ event: "schedule.deleted", id: schedule.id }, "deleted a schedule");
 			deps.reporter.breadcrumb("schedule", `deleted ${schedule.id}`, { id: schedule.id });
 			return {
-				reply: home(ctx.principal, 0, `🗑 Deleted **${escapeMarkdown(schedule.name)}**.`),
+				reply: home(
+					ctx,
+					0,
+					visible ? `🗑 Deleted **${escapeMarkdown(schedule.name)}**.` : "🗑 Schedule deleted.",
+				),
 			};
 		}),
 	];
@@ -1675,7 +1787,7 @@ export function createSchedulesFeature(deps: SchedulesDeps): Feature {
 				description: "Schedule messages and polls, and manage them",
 				access: ACCESS,
 				private: true,
-				handler: async (ctx) => home(ctx.principal),
+				handler: async (ctx) => home(await withVisibility(ctx)),
 			},
 		],
 		actions: [...actions, attendance.action],

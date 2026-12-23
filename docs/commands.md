@@ -153,13 +153,15 @@ Opens your scheduled posts. Everything else is buttons, menus and forms in Pixel
 
 </PxCommand>
 
-Every scheduled post is in the menu, soonest first, with its channel, its next post and how often it repeats. Pick one to see it, or make a new one.
+The menu lists schedules soonest first. You can preview a schedule only if you can see its post channel and any reminder and results channels. Pixel checks again when you pick one. Other people with the same access can preview yours too.
+
+If you lose access, choose **Delete an unavailable schedule…**. Pick your schedule by creation time and ID, then confirm with **Delete schedule**.
 
 <PxPanel
 	command="/schedule"
 	:embeds="[{ title: 'Scheduled posts', lines: ['**3** scheduled · **2** yours · **1** paused', 'Choose one to see what it will post, change it or delete it.', 'Times are in Europe/Amsterdam.'] }]"
 	:rows="[[{ select: 'Choose a schedule…' }], [{ label: 'New message', style: 'primary' }, { label: 'New poll' }, { label: 'New attendance poll' }]]"
-	caption="The list: a menu of every scheduled post, and New message, New poll and New attendance poll."
+	caption="The menu lists visible schedules and offers New message, New poll and New attendance poll."
 />
 
 **New message**, **New poll** and **New attendance poll** open a form. When is a day, a time or both, such as `wed 1900`, `14th oct 19:00`, `tomorrow noon`, `tonight 8`, `next fri`, `now` or `in 1 hour`. `next fri` is Friday of next week; `fri` is the coming one. A poll's form asks for the question and its answers, one per line (2 to 10), instead of the message. Date tokens like <code v-pre>{{date}}</code> are filled in when it's posted.

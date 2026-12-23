@@ -52,6 +52,7 @@ function setup(options: { channel?: string | undefined; accept?: AcceptResult | 
 	const posted: { channelId: string; message: DoorbellMessage }[] = [];
 	const edits: { messageId: string; message: DoorbellMessage }[] = [];
 	const poster: ChannelPoster = {
+		visibleChannels: vi.fn(),
 		check: vi.fn(),
 		post: vi.fn(),
 		postAttendance: vi.fn(),

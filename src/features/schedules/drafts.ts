@@ -17,6 +17,8 @@ export type Draft = {
 	owner: string;
 	/** The schedule it changes, for an edit. */
 	editing?: string;
+	/** All destinations the prefilled content came from, even after repicking a channel. */
+	sourceChannels?: readonly string[];
 	kind: "message" | "poll" | "attendance";
 	/** As picked on the form, with what the person may do there. */
 	channel?: ResolvedChannel;
