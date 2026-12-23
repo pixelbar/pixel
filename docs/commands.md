@@ -331,7 +331,11 @@ The channels where Pixel announces that the space opened or closed, and where it
 
 ### Doors {#admin-doors}
 
-Pixel remembers the setting across clean restarts. On first setup or after a crash, door control starts **off**. **Switch door control on** enables Home Assistant doors, OpenR doors and the parking gate together. **Switch door control off…** asks for confirmation. **Switch it off** blocks new requests and cancels any that Pixel hasn't sent yet. Requests already sent may still take effect. Check the physical doors and gate.
+Pixel restores the last saved setting even after a crash. Without a valid setting, door control starts **off**. **Switch door control on** enables Home Assistant doors, OpenR doors and the parking gate together.
+
+**Switch door control off…** asks for confirmation. **Switch it off** blocks new requests and cancels any that Pixel hasn't sent yet. Requests already sent may still take effect. Check the physical doors and gate.
+
+If Pixel can't save the setting, it keeps control off in memory and tries to DM every admin. **Shut down Pixel** and [check the saved setting](runbook.md#door-control-after-deployment-or-restart) before restarting. An older **on** could still be saved.
 
 ### Doorbell {#admin-doorbell}
 

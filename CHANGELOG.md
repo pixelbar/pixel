@@ -22,7 +22,7 @@ Until 1.0.0, releases stay on 0.x: `Added` bumps minor, `Fixed`/`Changed` (and t
 
 ### Fixed
 
-- **Door control** stays enabled across clean restarts. On first setup, the first upgrade to this version or after a crash, an admin must use `/admin` → Doors → **Switch door control on**. Switching off cancels unsent Home Assistant, OpenR and parking gate requests even across a quick re-enable. Requests already sent may still take effect (#261).
+- **Door control** restores the last saved setting even after a crash. Missing or invalid state starts off. A failed save leaves control off in memory and warns admins. Switching off cancels unsent Home Assistant, OpenR and parking gate requests even across a quick re-enable. Requests already sent may still take effect (#261).
 
 - **`/food` Report out of stock** wording no longer sounds like the out-of-stock list is empty, and it matches the two-list intent: the wishlist is “I want X”, and out of stock is “something we have is about to run out”. Empty and non-empty pick panels, the free-text form, and the home panel intro all say that; list titles stay **Wishlist** and **Out of Stock** (#249, Sentry PIXEL-2M).
 

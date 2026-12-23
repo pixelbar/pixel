@@ -103,6 +103,8 @@ function setup(backend?: Fake, homeBackend?: HomeBackend, runtime: "local" | "cl
 	const commands = new CommandRegistry();
 	commands.register(
 		createAdminFeature({
+			env: "local",
+			directMessages: { send: vi.fn() },
 			version: "1",
 			runtime,
 			startedAt: new Date(),

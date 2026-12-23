@@ -97,16 +97,15 @@ describe("buildCore", () => {
 		expect(result.private).toBe(true);
 	});
 
-	it("only the running bot consumes door control saved at clean shutdown", () => {
-		const bot = () =>
-			buildCore(config, silentLogger, nullErrorReporter, { resumeDoorControl: true });
+	it("restores the last door setting after repeated restarts without a shutdown hook", () => {
+		const bot = () => buildCore(config, silentLogger, nullErrorReporter);
 		const first = bot();
 		expect(first.switches.isOn("door")).toBe(false);
 		first.switches.set("door", true, `discord:${IDS.admin}`);
-		first.switches.shutdown();
-		const registryTool = buildCore(config, silentLogger, nullErrorReporter);
-		expect(registryTool.switches.isOn("door")).toBe(false);
 		expect(bot().switches.isOn("door")).toBe(true);
+		const restarted = bot();
+		expect(restarted.switches.isOn("door")).toBe(true);
+		restarted.switches.set("door", false, `discord:${IDS.admin}`);
 		expect(bot().switches.isOn("door")).toBe(false);
 	});
 

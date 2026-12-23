@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -101,6 +101,8 @@ function setup(
 	const registry = new CommandRegistry({ capabilities: CAPABILITIES });
 	registry.register(
 		createAdminFeature({
+			env: "local",
+			directMessages: { send: vi.fn() },
 			version: "1",
 			startedAt: NOW,
 			access: store,
@@ -616,7 +618,7 @@ describe("doors and OpenR", () => {
 		const initial = await section(t, "doors");
 		expect(t.switches.isOn("door")).toBe(false);
 		const doors = replyOf(await t.click(initial, "Switch door control on"));
-		expect(doors.text).toContain("across clean restarts");
+		expect(doors.text).toContain("saved this setting");
 		const ask = replyOf(await t.click(doors, "Switch door control off…"));
 		expect(labels(ask)).toEqual(["Switch it off", "Cancel"]);
 		expect(t.switches.isOn("door")).toBe(true);
@@ -626,6 +628,16 @@ describe("doors and OpenR", () => {
 		const on = replyOf(await t.click(off, "Switch door control on"));
 		expect(on.text).toContain("now **on**");
 		expect(t.switches.isOn("door")).toBe(true);
+	});
+
+	it("keeps an unsaved stop visible to admins who reopen the panel", async () => {
+		const t = setup();
+		const doors = replyOf(await t.click(await section(t, "doors"), "Switch door control on"));
+		const ask = replyOf(await t.click(doors, "Switch door control off…"));
+		mkdirSync(join(dir, "home-switches.state.tmp"));
+		const off = replyOf(await t.click(ask, "Switch it off"));
+		expect(off.text).toContain("Shut down Pixel");
+		expect(said(await section(t, "doors"))).toContain("off, unsaved");
 	});
 
 	it("logs Pixel in to OpenR, takes the code on a form, and asks before logging out", async () => {

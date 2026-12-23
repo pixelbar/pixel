@@ -129,7 +129,7 @@ Grant capabilities before anyone can change something: `/admin` → People → *
 
 As someone who holds the capability, run `/ha device: workshop-light` and press **On**. The panel says what really happened, above the device's fresh state. Search the logs for `home.action` if you want to see the audit line (IDs, device, action, before, after, outcome — not a token).
 
-**Clean restarts keep door control on if it was enabled.** First setup, the upgrade from an older version, a crash or missing restart data leaves it off. After checking the allow-list and grants, an admin can choose `/admin` → **Doors** → **Switch door control on**. This also enables any configured OpenR doors and parking gate. Verify **on** in the panel. If Pixel cannot save the change it stays off. See [activation and recovery](runbook.md#door-control-after-deployment-or-restart).
+**Pixel restores the last saved door setting even after a crash.** If the file is missing, invalid or unreadable, control starts off. After checking the allow-list and grants, an admin can choose `/admin` → **Doors** → **Switch door control on**. This also enables any configured OpenR doors and parking gate. Verify **on** in the panel. If a change fails to save, Pixel keeps control off in memory and alerts admins. Shut Pixel down and [check the saved setting](runbook.md#door-control-after-deployment-or-restart) before restarting.
 
 **Lock** and **Unlock** appear on the door's private `/ha` panel for authorized members. A stop while Pixel reads the lock state cancels the unsent action permanently, even if an admin immediately enables control again. A request already sent to Home Assistant may still take effect. Check the physical lock.
 

@@ -347,6 +347,8 @@ function adminFeature(
 	reporter: ErrorReporter = nullErrorReporter,
 ) {
 	return createAdminFeature({
+		env: "local",
+		directMessages: { send: vi.fn() },
 		version: "1.0.0",
 		startedAt: new Date(0),
 		access: store,

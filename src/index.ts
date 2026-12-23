@@ -56,11 +56,9 @@ async function main(): Promise<void> {
 		doorbell,
 		home,
 		homeDevices,
-		switches,
 		features,
 	} = buildCore(config, logger, reporter, {
 		feedback: createSentryFeedback(),
-		resumeDoorControl: true,
 		...(openr ? { doorSystem: openr } : {}),
 		...(config.pixelPhone
 			? {
@@ -204,8 +202,6 @@ async function main(): Promise<void> {
 		await discord.stop();
 		health.close();
 		await Sentry.flush(2000);
-		// No await after saving the handover. No further command may change the switch.
-		switches.shutdown();
 		process.exit(0);
 	};
 	process.on("SIGINT", () => void shutdown("SIGINT"));

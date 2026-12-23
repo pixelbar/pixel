@@ -85,8 +85,6 @@ export type Core = {
 };
 
 export type BuildCoreOptions = {
-	/** Only the bot may consume a clean shutdown record. Registry tools share this factory. */
-	resumeDoorControl?: boolean;
 	startedAt?: Date;
 	/** Overrides HTTP for services (tests). */
 	fetch?: typeof globalThis.fetch;
@@ -143,7 +141,6 @@ export function buildCore(
 		file: join(config.dataDir, "home-switches.state"),
 		logger,
 		switchable: ["door"],
-		resume: options.resumeDoorControl ?? false,
 	});
 
 	const spaceStatus = new SpaceApiStatus({

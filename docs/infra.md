@@ -169,7 +169,7 @@ Do not raise replica count. Two replicas (or a laptop `just dev` plus this app) 
 | `data/schedules.yaml` | created when someone uses `/schedule` | `/app/persist/data/` | Pixel; **not safe to delete** |
 | `data/attendance.yaml` | created when an attendance poll is posted | `/app/persist/data/` | Pixel; deleting it loses open polls' votes |
 | `data/announcement-routes.yaml` | `/admin` → Announcements → **Add open/closed…** / **Add a release channel…** | `/app/persist/data/` | Pixel; missing → no open/closed or release announcements until an admin sets them |
-| `data/home-switches.state` and `data/home-switches.state.resume` | `/admin` → Doors. A clean restart restores the setting. The one-use `.resume` copy must never be restored from backup | persist | Pixel |
+| `data/home-switches.state` | Last saved `/admin` → Doors setting. Check for a more recent emergency stop before restoring a backup | persist | Pixel |
 | Example YAML in git | `config/*.example.yaml` | **never** uploaded to a real bot | local laptop only |
 
 How to seed the share and vault: [dev README](../infra/envs/dev/README.md).

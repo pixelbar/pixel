@@ -435,7 +435,7 @@ export function createAdminPanel(deps: AdminPanelDeps): {
 					[
 						describeDoors(deps.switches),
 						"",
-						"This switch covers Home Assistant doors, OpenR doors and the parking gate. Pixel remembers the setting across clean restarts.",
+						"This switch covers Home Assistant doors, OpenR doors and the parking gate. Pixel restores the last saved setting after any restart.",
 						"Switching off cancels requests Pixel hasn't sent yet.",
 					],
 					[
