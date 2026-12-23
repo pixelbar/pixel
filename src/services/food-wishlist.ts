@@ -213,7 +213,8 @@ export class FoodWishlistStore {
 	}
 
 	/**
-	 * Clear an item from the out-of-stock list (admin action).
+	 * Clear an item from the out-of-stock list.
+	 * Access (own report vs admin) is decided by the feature, not here.
 	 */
 	clearOutOfStock(itemName: string): boolean {
 		this.#writable();

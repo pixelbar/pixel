@@ -325,7 +325,7 @@ The destination is a channel ID on purpose: do not hard-code a Discord channel i
 
 ## Food wishlist alerts
 
-Choose a private admin channel in `/admin` → Announcements → **Set notification channel…** → **Food alerts**. Pixel posts there when someone adds a new `/food` wishlist entry or reports an item out of stock. Adding a requester to an existing entry sends no alert. An existing food alert channel also receives new-entry notices after deployment. If the setting is empty, the wishlist still works without channel alerts.
+Choose a private admin channel in `/admin` → Announcements → **Set notification channel…** → **Food alerts**. Pixel posts there when someone adds a new `/food` wishlist entry, reports an item out of stock, or clears their own wishlist request / out-of-stock report via **Clear my items…**. Adding a requester to an existing entry sends no alert. Admin clear/empty tools do not post. An existing food alert channel also receives new-entry notices after deployment. If the setting is empty, the wishlist still works without channel alerts.
 
 ## Mastodon
 

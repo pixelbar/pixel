@@ -50,8 +50,10 @@ const ACTIONS = {
 	addNew: "food.add-new",
 	join: "food.join",
 	joinPick: "food.join-pick",
-	removePick: "food.remove-pick",
-	remove: "food.remove",
+	/** Member undo: wishlist requests and own out-of-stock reports. */
+	clearMinePick: "food.clear-mine-pick",
+	clearMine: "food.clear-mine",
+	clearMineConfirm: "food.clear-mine-confirm",
 	removeAdminPick: "food.remove-admin-pick",
 	removeAdmin: "food.remove-admin",
 	outOfStockPick: "food.out-of-stock-pick",
@@ -75,10 +77,19 @@ const ACTIONS = {
 	commentsRemove: "food.comments-remove",
 } as const;
 
+/** Select values for the member clear multi-select (comma-safe; see docs/discord-components.md). */
+type ClearKind = "wishlist" | "stock";
+type ClearSelection = { readonly kind: ClearKind; readonly id: string };
+
+const CLEAR_PREFIX = {
+	wishlist: "wishlist:",
+	stock: "stock:",
+} as const;
+
 export type FoodDeps = {
 	wishlist: FoodWishlistStore;
 	poster?: Pick<ChannelPosts, "post">;
-	/** Optional channel ID for wishlist additions and out-of-stock reports. Read fresh each alert. */
+	/** Optional channel ID for wishlist additions, out-of-stock reports and member clears. Read fresh each alert. */
 	alertChannelId?: () => string | undefined;
 	logger: Logger;
 	now?: () => Date;
@@ -200,6 +211,36 @@ function outOfStockOption(item: OutOfStockItem): ChoiceOption {
 	};
 }
 
+function encodeClearValue(kind: ClearKind, id: string): string {
+	return `${CLEAR_PREFIX[kind]}${id}`;
+}
+
+/** Multi-select values are joined with ", ", so the id itself must not contain a comma. */
+function canEncodeClear(kind: ClearKind, id: string): boolean {
+	if (id.includes(",")) return false;
+	return encodeClearValue(kind, id).length <= MAX_ITEM_NAME;
+}
+
+function parseClearSelection(raw: string): ClearSelection[] {
+	const trimmed = raw.trim();
+	if (!trimmed) return [];
+	const out: ClearSelection[] = [];
+	for (const part of trimmed.split(", ")) {
+		if (part.startsWith(CLEAR_PREFIX.wishlist)) {
+			const id = part.slice(CLEAR_PREFIX.wishlist.length);
+			if (!id || id.includes(",")) continue;
+			out.push({ kind: "wishlist", id });
+			continue;
+		}
+		if (part.startsWith(CLEAR_PREFIX.stock)) {
+			const id = part.slice(CLEAR_PREFIX.stock.length);
+			if (!id || id.includes(",")) continue;
+			out.push({ kind: "stock", id });
+		}
+	}
+	return out;
+}
+
 function pageSlice<T>(
 	items: readonly T[],
 	page: number,
@@ -261,6 +302,14 @@ const outOfStockForm: Form = {
 const itemArg: CommandOption = {
 	name: "item",
 	description: "Item name or id",
+	type: "string",
+	required: true,
+};
+
+/** One or more clear targets, joined with ", " (multi-select). */
+const itemsArg: CommandOption = {
+	name: "items",
+	description: "Items to clear",
 	type: "string",
 	required: true,
 };
@@ -340,7 +389,7 @@ export function createFoodFeature(deps: FoodDeps): Feature {
 
 		controls.push([
 			button("Add new item", ACTIONS.addForm, {}, "success"),
-			button("Remove my request", ACTIONS.removePick),
+			button("Clear my items…", ACTIONS.clearMinePick),
 			button("Report out of stock", ACTIONS.outOfStockPick),
 		]);
 
@@ -518,14 +567,21 @@ export function createFoodFeature(deps: FoodDeps): Feature {
 				},
 			]);
 		}
-		if (mine.length > 0) {
+		const clearableMine = mine
+			.slice(0, PAGE_SIZE)
+			.filter((item) => canEncodeClear("wishlist", item.id));
+		if (clearableMine.length > 0) {
 			controls.push([
 				{
 					kind: "select",
 					placeholder: "-1 a similar item you've requested…",
-					call: { action: ACTIONS.remove },
-					arg: "item",
-					options: mine.slice(0, PAGE_SIZE).map((item) => wishlistOption(item, "Your request")),
+					call: { action: ACTIONS.clearMine },
+					arg: "items",
+					options: clearableMine.map((item) => ({
+						label: item.name.slice(0, 100),
+						value: encodeClearValue("wishlist", item.id),
+						description: "Wishlist request",
+					})),
 				},
 			]);
 		}
@@ -608,43 +664,79 @@ export function createFoodFeature(deps: FoodDeps): Feature {
 		};
 	}
 
-	function removePickPanel(principal: Principal, page = 0, notice?: string): Reply {
+	type ClearOption = ClearSelection & { readonly name: string; readonly description: string };
+
+	function myClearOptions(principal: Principal): ClearOption[] {
 		const ref = actorRef(principal);
-		const mine = selectableWishlist(
+		const wishlist = selectableWishlist(
 			deps.wishlist.wishlist().filter((item) => item.requesters.some((r) => r.ref === ref)),
-		);
+		)
+			.filter((item) => canEncodeClear("wishlist", item.id))
+			.map((item) => ({
+				kind: "wishlist" as const,
+				id: item.id,
+				name: item.name,
+				description:
+					item.requesters.length === 1
+						? "Wishlist · removes the item (you're the last)"
+						: `Wishlist · ${item.requesters.length} requesters`,
+			}));
+		const stock = selectableOutOfStock(
+			deps.wishlist.outOfStock().filter((item) => item.reportedBy.ref === ref),
+		)
+			.filter((item) => canEncodeClear("stock", normalizeItemName(item.name)))
+			.map((item) => ({
+				kind: "stock" as const,
+				id: normalizeItemName(item.name),
+				name: item.name,
+				description: "Out of stock report",
+			}));
+		return [...wishlist, ...stock].sort((a, b) => {
+			const byName = a.name.localeCompare(b.name, "en");
+			if (byName !== 0) return byName;
+			return a.kind.localeCompare(b.kind);
+		});
+	}
+
+	function clearMinePickPanel(principal: Principal, page = 0, notice?: string): Reply {
+		const mine = myClearOptions(principal);
 		if (mine.length === 0) {
-			return createPanel([notice ?? "You haven't requested anything on the wishlist."], principal);
+			return createPanel(
+				[
+					notice ??
+						"You have nothing to clear — no wishlist requests or out-of-stock reports of your own.",
+				],
+				principal,
+			);
 		}
 		const { shown, current, pages } = pageSlice(mine, page);
 		const controls: ControlRow[] = [
 			[
 				{
 					kind: "select",
-					placeholder: "Choose your request to remove…",
-					call: { action: ACTIONS.remove },
-					arg: "item",
-					options: shown.map((item) =>
-						wishlistOption(
-							item,
-							item.requesters.length === 1
-								? "Removes the item (you're the last)"
-								: `${item.requesters.length} requesters`,
-						),
-					),
+					placeholder: "What item would you like to clear",
+					call: { action: ACTIONS.clearMine },
+					arg: "items",
+					min: 1,
+					max: shown.length,
+					options: shown.map((item) => ({
+						label: item.name.slice(0, 100),
+						value: encodeClearValue(item.kind, item.id),
+						description: item.description.slice(0, 100),
+					})),
 				},
 			],
 		];
-		if (pages > 1) controls.push(pagingRow(ACTIONS.removePick, current, pages));
+		if (pages > 1) controls.push(pagingRow(ACTIONS.clearMinePick, current, pages));
 		controls.push([button("Back", ACTIONS.home)]);
 
 		return {
 			embeds: [
 				{
-					title: "🛒 Remove my request",
+					title: "🛒 Clear my items",
 					description: [
 						...(notice ? [notice, ""] : []),
-						"Pick an item to remove your request from. If you're the last requester, the item leaves the list.",
+						"Pick one or more of your wishlist requests or out-of-stock reports to clear. You'll confirm next.",
 						...(pages > 1 ? [`Page ${current + 1} of ${pages}.`] : []),
 					].join("\n"),
 					accent: "brand",
@@ -652,6 +744,101 @@ export function createFoodFeature(deps: FoodDeps): Feature {
 			],
 			private: true,
 			controls,
+		};
+	}
+
+	function resolveClearSelection(
+		principal: Principal,
+		selection: ClearSelection,
+	): { ok: true; option: ClearOption } | { ok: false; label: string } {
+		const ref = actorRef(principal);
+		if (selection.kind === "wishlist") {
+			const existing = deps.wishlist.find(selection.id);
+			if (!existing?.requesters.some((r) => r.ref === ref)) {
+				return { ok: false, label: selection.id };
+			}
+			return {
+				ok: true,
+				option: {
+					kind: "wishlist",
+					id: existing.id,
+					name: existing.name,
+					description:
+						existing.requesters.length === 1
+							? "Wishlist · removes the item (you're the last)"
+							: `Wishlist · ${existing.requesters.length} requesters`,
+				},
+			};
+		}
+		const existing = deps.wishlist
+			.outOfStock()
+			.find((item) => normalizeItemName(item.name) === selection.id);
+		if (!existing || existing.reportedBy.ref !== ref) {
+			return { ok: false, label: selection.id };
+		}
+		return {
+			ok: true,
+			option: {
+				kind: "stock",
+				id: normalizeItemName(existing.name),
+				name: existing.name,
+				description: "Out of stock report",
+			},
+		};
+	}
+
+	function clearMineConfirmPanel(principal: Principal, rawItems: string): Reply {
+		const parsed = parseClearSelection(rawItems);
+		if (parsed.length === 0) {
+			return clearMinePickPanel(principal, 0, "⚠️ Please choose at least one item.");
+		}
+
+		const resolved: ClearOption[] = [];
+		const missing: string[] = [];
+		for (const selection of parsed) {
+			const result = resolveClearSelection(principal, selection);
+			if (result.ok) resolved.push(result.option);
+			else missing.push(result.label);
+		}
+
+		if (resolved.length === 0) {
+			return clearMinePickPanel(
+				principal,
+				0,
+				missing.length > 0
+					? "⚠️ Those items are no longer yours to clear."
+					: "⚠️ Please choose at least one item.",
+			);
+		}
+
+		const encoded = resolved.map((item) => encodeClearValue(item.kind, item.id)).join(", ");
+		const lines = resolved.map((item) => {
+			const kind = item.kind === "wishlist" ? "wishlist request" : "out-of-stock report";
+			return `• **${escapeMarkdown(item.name)}** (${kind})`;
+		});
+
+		return {
+			embeds: [
+				{
+					title: "🛒 Confirm clear",
+					description: [
+						`Clear ${resolved.length} item${resolved.length === 1 ? "" : "s"}?`,
+						"",
+						...lines,
+						...(missing.length > 0
+							? ["", "Some choices were skipped because they're no longer yours to clear."]
+							: []),
+					].join("\n"),
+					accent: "warning",
+				},
+			],
+			private: true,
+			controls: [
+				[
+					button("Yes, clear them", ACTIONS.clearMineConfirm, { items: encoded }, "danger"),
+					button("Cancel", ACTIONS.clearMinePick),
+				],
+			],
 		};
 	}
 
@@ -1157,43 +1344,105 @@ export function createFoodFeature(deps: FoodDeps): Feature {
 			reply: joinPickPanel(ctx.principal, Number(ctx.args.page ?? 0)),
 		})),
 
-		action(ACTIONS.removePick, [pageArg], (ctx) => ({
-			reply: removePickPanel(ctx.principal, Number(ctx.args.page ?? 0)),
+		action(ACTIONS.clearMinePick, [pageArg], (ctx) => ({
+			reply: clearMinePickPanel(ctx.principal, Number(ctx.args.page ?? 0)),
 		})),
 
-		action(ACTIONS.remove, [itemArg], async (ctx) => {
-			const itemName = String(ctx.args.item || "").trim();
-			if (!itemName) {
+		action(ACTIONS.clearMine, [itemsArg], (ctx) => ({
+			reply: clearMineConfirmPanel(ctx.principal, String(ctx.args.items || "")),
+		})),
+
+		action(ACTIONS.clearMineConfirm, [itemsArg], async (ctx) => {
+			const rawItems = String(ctx.args.items || "").trim();
+			const parsed = parseClearSelection(rawItems);
+			if (parsed.length === 0) {
 				return {
-					reply: await onPanel(ctx.principal, () => ["⚠️ Please choose an item."]),
+					reply: clearMinePickPanel(ctx.principal, 0, "⚠️ Please choose at least one item."),
 				};
 			}
 
 			usable();
-			const existing = deps.wishlist.find(itemName);
-			const display = existing?.name ?? itemName;
-			const result = deps.wishlist.removeRequest(itemName, actorRef(ctx.principal));
+			const notices: string[] = [];
+			const alerts: string[] = [];
+			const who = escapeMarkdown(ctx.principal.displayName);
 
-			if (!result.removed) {
-				throw new UserFacingError(`You haven't requested **${escapeMarkdown(display)}**.`);
+			for (const selection of parsed) {
+				const resolved = resolveClearSelection(ctx.principal, selection);
+				if (!resolved.ok) {
+					notices.push(`⚠️ **${escapeMarkdown(resolved.label)}** is no longer yours to clear.`);
+					continue;
+				}
+
+				const { option } = resolved;
+				if (option.kind === "wishlist") {
+					const result = deps.wishlist.removeRequest(option.id, actorRef(ctx.principal));
+					if (!result.removed) {
+						notices.push(`⚠️ **${escapeMarkdown(option.name)}** is no longer yours to clear.`);
+						continue;
+					}
+					ctx.logger.info(
+						{
+							event: result.itemRemains ? "food.requester_removed" : "food.item_removed",
+							item: option.name,
+							...actorLogFields(ctx.principal),
+						},
+						result.itemRemains
+							? "removed themselves from a wishlist item"
+							: "removed the last request for a wishlist item",
+					);
+					notices.push(
+						result.itemRemains
+							? `✅ Removed your request for **${escapeMarkdown(option.name)}**.`
+							: `✅ Removed **${escapeMarkdown(option.name)}** from the wishlist (you were the last requester).`,
+					);
+					alerts.push(
+						result.itemRemains
+							? `**${who}** removed their request for **${escapeMarkdown(option.name)}**.`
+							: `**${escapeMarkdown(option.name)}** was removed from the wishlist by ${who}.`,
+					);
+					continue;
+				}
+
+				const cleared = deps.wishlist.clearOutOfStock(option.id);
+				if (!cleared) {
+					notices.push(
+						`⚠️ **${escapeMarkdown(option.name)}** is no longer on the out-of-stock list.`,
+					);
+					continue;
+				}
+				ctx.logger.info(
+					{
+						event: "food.out_of_stock_cleared",
+						item: option.name,
+						...actorLogFields(ctx.principal),
+					},
+					"cleared an item from out of stock",
+				);
+				notices.push(`✅ Cleared **${escapeMarkdown(option.name)}** from the out-of-stock list.`);
+				alerts.push(`**${escapeMarkdown(option.name)}** was cleared from out of stock by ${who}.`);
 			}
 
-			ctx.logger.info(
-				{
-					event: result.itemRemains ? "food.requester_removed" : "food.item_removed",
-					item: display,
-					...actorLogFields(ctx.principal),
-				},
-				result.itemRemains
-					? "removed themselves from a wishlist item"
-					: "removed the last request for a wishlist item",
-			);
+			const alertChannelId = deps.alertChannelId?.();
+			if (deps.poster && alertChannelId && alerts.length > 0) {
+				for (const text of alerts) {
+					try {
+						await deps.poster.post(alertChannelId, { kind: "message", text });
+					} catch {
+						ctx.logger.warn(
+							{
+								event: "food.clear_alert_failed",
+								channelId: alertChannelId,
+								...actorLogFields(ctx.principal),
+							},
+							"could not post a food clear notification",
+						);
+						notices.push("Pixel couldn't post the channel notification.");
+						break;
+					}
+				}
+			}
 
-			const message = result.itemRemains
-				? `✅ Removed your request for **${escapeMarkdown(display)}**.`
-				: `✅ Removed **${escapeMarkdown(display)}** from the wishlist (you were the last requester).`;
-
-			return { reply: await onPanel(ctx.principal, () => [message]) };
+			return { reply: await onPanel(ctx.principal, () => notices) };
 		}),
 
 		action(ACTIONS.removeAdminPick, [pageArg], (ctx) => ({
