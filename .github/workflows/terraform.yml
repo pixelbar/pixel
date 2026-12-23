@@ -1,11 +1,10 @@
 name: Terraform
 
-# Only when the stack, this workflow, the filter file, or the just recipe could
-# change the result. A feature PR that never touches those should not download
-# Terraform. Azure plans run only when Terraform files under infra/ changed
-# (markdown does not count). Skipped plan jobs never start, so they never wait
-# on an Environment. This workflow does not apply.
+# PRs only validate. Stateful checks require protected main, a successful
+# filter job and validation, then approval on the separate plan environments.
+# Keep TF_PLANS_ENABLED off until the runbook migration is complete.
 on:
+  workflow_dispatch:
   pull_request:
     # Positive patterns of the `terraform` list in .github/path-filters.yml
     # (tests/scripts/path-filters.test.ts keeps these in step). infra/** includes
@@ -30,7 +29,8 @@ permissions:
 
 concurrency:
   group: terraform-${{ github.ref }}
-  cancel-in-progress: true
+  # Let a running plan release its state lease.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   changes:
@@ -48,6 +48,7 @@ jobs:
 
       - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
         id: filter
+        if: github.event_name != 'workflow_dispatch'
         with:
           filters: .github/path-filters.yml
           predicate-quantifier: some-with-excludes
@@ -55,7 +56,7 @@ jobs:
   validate:
     name: Validate Terraform
     needs: changes
-    if: ${{ always() && !cancelled() && (needs.changes.result == 'failure' || needs.changes.outputs.terraform == 'true') }}
+    if: ${{ always() && !cancelled() && (github.event_name == 'workflow_dispatch' || needs.changes.result == 'failure' || needs.changes.outputs.terraform == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -73,13 +74,23 @@ jobs:
       - name: Format-check and validate bootstrap, envs/dev and envs/prod
         run: just tf-validate
 
-  plan-dev:
-    name: Plan envs/dev
+  plan:
+    name: Check envs/${{ matrix.target }} against state
     needs: [changes, validate]
-    if: ${{ always() && !cancelled() && needs.validate.result == 'success' && (needs.changes.result == 'failure' || needs.changes.outputs.stack == 'true') }}
+    if: >-
+      ${{ github.repository == 'pixelbar/pixel' &&
+          github.ref == 'refs/heads/main' && github.ref_protected == true &&
+          vars.TF_PLANS_ENABLED == 'true' &&
+          needs.changes.result == 'success' && needs.validate.result == 'success' &&
+          (github.event_name == 'workflow_dispatch' ||
+           (github.event_name == 'push' && needs.changes.outputs.stack == 'true')) }}
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [dev, prod]
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    environment: dev
+    environment: ${{ matrix.target }}-plan
     permissions:
       contents: read
       id-token: write
@@ -93,102 +104,23 @@ jobs:
           terraform_version: 1.16.5
           terraform_wrapper: false
 
-      - name: Require ARM_* on GitHub Environment dev
+      # Terraform's backend and provider both use GitHub OIDC directly.
+      # Never print state-derived output or save a plan on this public repo.
+      - name: Check example configuration (no refresh or apply)
+        working-directory: infra/envs/${{ matrix.target }}
         env:
           ARM_CLIENT_ID: ${{ vars.ARM_CLIENT_ID }}
           ARM_TENANT_ID: ${{ vars.ARM_TENANT_ID }}
           ARM_SUBSCRIPTION_ID: ${{ vars.ARM_SUBSCRIPTION_ID }}
+          ARM_USE_OIDC: "true"
+          ARM_USE_CLI: "false"
         run: |
-          missing=0
-          if [ -z "${ARM_CLIENT_ID}" ]; then
-            echo "::error::ARM_CLIENT_ID is not set on GitHub Environment dev (variable, not secret)."
-            missing=1
-          fi
-          if [ -z "${ARM_TENANT_ID}" ]; then
-            echo "::error::ARM_TENANT_ID is not set on GitHub Environment dev."
-            missing=1
-          fi
-          if [ -z "${ARM_SUBSCRIPTION_ID}" ]; then
-            echo "::error::ARM_SUBSCRIPTION_ID is not set on GitHub Environment dev."
-            missing=1
-          fi
-          if [ "${missing}" -ne 0 ]; then
-            echo "Fail closed. Validate still ran. Not inventing credentials. This job does not apply and does not touch pixel-prod."
+          : "${ARM_CLIENT_ID:?Missing plan identity}" "${ARM_TENANT_ID:?Missing tenant}" "${ARM_SUBSCRIPTION_ID:?Missing subscription}"
+          if ! terraform init -input=false -lockfile=readonly -backend-config=backend.azurerm.example.hcl >/dev/null 2>&1; then
+            echo "::error::Init failed. Check the plan environment, OIDC binding and state container access."
             exit 1
           fi
-
-      - uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
-        with:
-          client-id: ${{ vars.ARM_CLIENT_ID }}
-          tenant-id: ${{ vars.ARM_TENANT_ID }}
-          subscription-id: ${{ vars.ARM_SUBSCRIPTION_ID }}
-
-      - name: Plan infra/envs/dev
-        working-directory: infra/envs/dev
-        run: |
-          terraform init -backend-config=backend.azurerm.example.hcl -input=false
-          terraform plan -input=false -var-file=terraform.example.tfvars
-
-  # Environment prod must have ARM_CLIENT_ID, ARM_TENANT_ID and
-  # ARM_SUBSCRIPTION_ID as variables (not secrets). Values: infra/bootstrap/README.md.
-  # Missing ARM_* fails closed before azure/login. This job does not apply.
-  plan-prod:
-    name: Plan envs/prod
-    needs: [changes, validate]
-    if: ${{ always() && !cancelled() && needs.validate.result == 'success' && (needs.changes.result == 'failure' || needs.changes.outputs.stack == 'true') }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    environment: prod
-    permissions:
-      contents: read
-      id-token: write
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
-        with:
-          terraform_version: 1.16.5
-          terraform_wrapper: false
-
-      - name: Require ARM_* on GitHub Environment prod
-        env:
-          ARM_CLIENT_ID: ${{ vars.ARM_CLIENT_ID }}
-          ARM_TENANT_ID: ${{ vars.ARM_TENANT_ID }}
-          ARM_SUBSCRIPTION_ID: ${{ vars.ARM_SUBSCRIPTION_ID }}
-        run: |
-          missing=0
-          if [ -z "${ARM_CLIENT_ID}" ]; then
-            echo "::error::ARM_CLIENT_ID is not set on GitHub Environment prod (variable, not secret)."
-            missing=1
-          fi
-          if [ -z "${ARM_TENANT_ID}" ]; then
-            echo "::error::ARM_TENANT_ID is not set on GitHub Environment prod."
-            missing=1
-          fi
-          if [ -z "${ARM_SUBSCRIPTION_ID}" ]; then
-            echo "::error::ARM_SUBSCRIPTION_ID is not set on GitHub Environment prod."
-            missing=1
-          fi
-          if [ "${missing}" -ne 0 ]; then
-            echo "Fail closed. Validate still ran. Not inventing credentials. This job does not apply."
+          if ! terraform plan -input=false -lock-timeout=60s -refresh=false -var-file=terraform.example.tfvars -var=register_resource_providers=false >/dev/null 2>&1; then
+            echo "::error::Configuration check failed. Check the state lock and Reader grant, then reproduce privately."
             exit 1
           fi
-
-      - uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
-        with:
-          client-id: ${{ vars.ARM_CLIENT_ID }}
-          tenant-id: ${{ vars.ARM_TENANT_ID }}
-          subscription-id: ${{ vars.ARM_SUBSCRIPTION_ID }}
-
-      # -refresh=false: GitHub is deliberately not Key Vault Secrets User on pixel-prod-kv
-      # (ADR 0012), so refreshing the Key Vault secrets in state would 403. This still checks
-      # the config against prod's state. With the example tfvars (write_secrets off) the plan
-      # shows those secrets being removed; it never applies. For the real picture, a
-      # maintainer runs `just tf-plan prod`.
-      - name: Plan infra/envs/prod
-        working-directory: infra/envs/prod
-        run: |
-          terraform init -backend-config=backend.azurerm.example.hcl -input=false
-          terraform plan -input=false -refresh=false -var-file=terraform.example.tfvars

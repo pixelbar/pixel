@@ -22,6 +22,7 @@
 		"zod": "^4.6.7"
 	},
 	"devDependencies": {
+		"@actions/expressions": "0.3.62",
 		"@biomejs/biome": "^2.5.15",
 		"@inquirer/core": "^12.0.4",
 		"@inquirer/prompts": "^8.7.3",
