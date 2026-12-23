@@ -349,7 +349,8 @@ const outOfStockForm: Form = {
 			kind: "text",
 			name: "item",
 			label: "Item name",
-			description: "What has run out? Type a name if it isn't on the wishlist.",
+			description:
+				"What do we have that's about to run out? Type a name if it isn't on the wishlist.",
 			style: "short",
 			maxLength: MAX_ITEM_NAME,
 			required: true,
@@ -405,7 +406,7 @@ export function createFoodFeature(deps: FoodDeps): Feature {
 				description:
 					notice.length > 0
 						? notice.join("\n")
-						: "Add snacks and food you'd like the hackerspace to stock. Admins will buy items from the list. Pick an existing item to +1 it, or add a new name.",
+						: "The wishlist is for food you'd like the hackerspace to stock. Report out of stock for something we have that's about to run out. Admins will buy items from the list. Pick an existing item to +1 it, or add a new name.",
 				accent: "brand",
 			},
 			{
@@ -948,8 +949,8 @@ export function createFoodFeature(deps: FoodDeps): Feature {
 					description: [
 						...(notice ? [notice, ""] : []),
 						all.length > 0
-							? "Pick a wishlist item that has run out, or type a different name."
-							: "No wishlist items to pick from. Type the name of what has run out.",
+							? "Pick a wishlist item that's about to run out, or type the name of something else we have that's about to run out."
+							: "No wishlist items to pick from. Type the name of something we have that's about to run out.",
 						...(pages > 1 ? [`Page ${current + 1} of ${pages}.`] : []),
 					].join("\n"),
 					accent: "brand",

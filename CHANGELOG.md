@@ -19,7 +19,7 @@ Until 1.0.0, releases stay on 0.x: `Added` bumps minor, `Fixed`/`Changed` (and t
 
 ### Fixed
 
-- **`/food` Report out of stock** no longer says the wishlist is empty when there are no wishlist shortcuts to pick from. The empty state now reads that there are no wishlist items to pick from and to type the name of what has run out, so it is not mistaken for an empty out-of-stock list (#249, Sentry PIXEL-2M).
+- **`/food` Report out of stock** wording no longer sounds like the out-of-stock list is empty, and it matches the two-list intent: the wishlist is “I want X”, and out of stock is “something we have is about to run out”. Empty and non-empty pick panels, the free-text form, and the home panel intro all say that; list titles stay **Wishlist** and **Out of Stock** (#249, Sentry PIXEL-2M).
 
 ### Security
 
