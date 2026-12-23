@@ -401,7 +401,7 @@ export function createFoodFeature(deps: FoodDeps): Feature {
 
 		const embeds: Embed[] = [
 			{
-				title: "🛒 Food Wishlist",
+				title: "🛒 Food",
 				description:
 					notice.length > 0
 						? notice.join("\n")
