@@ -106,7 +106,11 @@ describe("/food", () => {
 		const { run } = setup();
 		const reply = await run({}, alice);
 
-		expect(main(reply)).toContain("Add snacks");
+		expect(main(reply)).toContain("The wishlist is for food you'd like the hackerspace to stock");
+		expect(main(reply)).toContain(
+			"Report out of stock for something we have that's about to run out",
+		);
+		expect(main(reply)).toContain("Admins will buy items from the list");
 		expect(wishlistSection(reply)).toBe("No items on the wishlist yet.");
 		expect(reply.private).toBe(true);
 	});
@@ -769,7 +773,10 @@ describe("pick panels and edge cases", () => {
 	it("opens the out-of-stock free-text form", async () => {
 		const { act } = setup();
 		const result = await act("food.out-of-stock-form", {}, alice);
-		expect("form" in result).toBe(true);
+		if (!("form" in result) || !result.form) throw new Error("Expected form");
+		expect(result.form.fields[0]?.description).toBe(
+			"What do we have that's about to run out? Type a name if it isn't on the wishlist.",
+		);
 	});
 
 	it("refuses an empty add", async () => {
@@ -915,11 +922,27 @@ describe("pick panels and edge cases", () => {
 	});
 
 	it("out-of-stock pick with an empty wishlist still offers free text", async () => {
-		const { act } = setup();
-		const result = await act("food.out-of-stock-pick", {}, alice);
+		const { act, wishlist } = setup();
+		wishlist.reportOutOfStock("Milk", { ref: actorRef(alice), name: "Alice" }, NOW);
+		expect(wishlist.outOfStock()).toHaveLength(1);
+		const result = await act("food.out-of-stock-pick", {}, bob);
 		if (!("reply" in result)) throw new Error("Expected reply");
-		expect(main(result.reply)).toContain("Nothing is on the wishlist yet");
+		expect(main(result.reply)).toContain(
+			"No wishlist items to pick from. Type the name of something we have that's about to run out.",
+		);
+		expect(main(result.reply)).not.toContain("Nothing is on the wishlist yet");
 		expect(labels(result.reply)).toContain("Something else…");
+	});
+
+	it("out-of-stock pick with wishlist shortcuts uses about-to-run-out wording", async () => {
+		const { act, wishlist } = setup();
+		wishlist.request("Club-Mate", { ref: actorRef(alice), name: "Alice" });
+		const result = await act("food.out-of-stock-pick", {}, bob);
+		if (!("reply" in result)) throw new Error("Expected reply");
+		expect(main(result.reply)).toContain(
+			"Pick a wishlist item that's about to run out, or type the name of something else we have that's about to run out.",
+		);
+		expect(labels(result.reply)).toContain("[Choose a wishlist item…]");
 	});
 
 	it("pages clear-mine-pick when the caller has many items", async () => {
