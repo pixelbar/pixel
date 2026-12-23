@@ -21,6 +21,8 @@ export type MemberRecord = {
 	 */
 	ids: readonly string[];
 	tier: MemberTier;
+	/** All linked accounts must be reconciled for this revision before role imports resume. */
+	pendingRoles?: { revision: string; tiers: readonly GrantTier[] };
 	/** Free text for humans. Never logged or sent anywhere. */
 	note?: string;
 	/** Named permissions. See the capability system (#28). */
@@ -65,7 +67,21 @@ export type AccessChange =
 	 * is written only when the entry in the file, as read for this change, has no note, so
 	 * a note someone wrote (even by hand since the last reload) is never replaced.
 	 */
-	| { kind: "set-tier"; id: string; tier: MemberTier; defaultNote?: string; reason?: string }
+	| {
+			kind: "set-tier";
+			id: string;
+			tier: MemberTier;
+			defaultNote?: string;
+			reason?: string;
+			/** Inbound sync only. Compare against the file again before importing. */
+			fromRoles?: Pick<MemberRecord, "tier" | "ids"> | null;
+	  }
+	/** A complete outbound push succeeded for the given snapshot. */
+	| {
+			kind: "confirm-roles";
+			id: string;
+			expected: Pick<MemberRecord, "tier" | "ids" | "pendingRoles">;
+	  }
 	/**
 	 * Changes someone's capabilities. They must already have an entry.
 	 *

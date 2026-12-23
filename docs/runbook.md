@@ -144,7 +144,7 @@ That's all: Pixel updates `members.yaml` itself (writing the person's Discord us
 
 **Role sync (optional).** With `DISCORD_ROLE_SYNC=on`, Pixel also works the other way: every minute it reads who holds the mapped roles and updates `members.yaml` (role given → that level; role taken away or left the server → guest; admins never change). Giving someone the `member` role in Discord is then enough. To turn it on: enable the Server Members Intent for the bot (Developer Portal → Bot), run `/admin` → Discord roles → **Sync everyone** so everyone Pixel lists holds their role, then set `DISCORD_ROLE_SYNC=on` (`discord_role_sync = "on"` in the env's `terraform.tfvars` on Azure) and restart. Look for `role_sync.problem` in the logs or Sentry: it says why the sync paused (a broken role, the intent off) or that it held back more than 5 removals at once; fix the roles or run `/admin` → Discord roles → **Sync everyone**, and it carries on by itself. Each change is an `access.changed` record by the bot, with reason "Has the member role" or "Discord role removed".
 
-**Remove someone completely:** `/admin` → People → **Change level…** keeps their entry. To delete the entry, edit `members.yaml` by hand (remove the whole `- ids: …` block), then `/admin` → **Reload the access lists**. Admins can't be changed from Discord (see below).
+**Remove someone completely:** `/admin` → People → **Change level…** keeps their entry. First set them to guest and confirm any pending Discord role change. To delete the entry, edit `members.yaml` by hand (remove the whole `- ids: …` block), then `/admin` → **Reload the access lists**. Admins can't be changed from Discord (see below).
 
 **Add or remove an admin:** admins are never changed from Discord. Edit `config/admins.yaml` by hand, and make sure every admin also has an entry in `members.yaml` with the same IDs. Then run `just validate-config` and `/admin` → **Reload the access lists** (or restart). Admin IDs must be quoted strings like `"discord:123456789012345678"`. Getting an ID: in Discord, enable Developer Mode, right-click the person, **Copy User ID**.
 
@@ -157,6 +157,18 @@ That's all: Pixel updates `members.yaml` itself (writing the person's Discord us
 - **`admins.yaml`:** Key Vault secret `admins-yaml`, mounted read-only. `just secrets-pull dev` writes it to `config/admins.dev.yaml`; edit that, then `just secrets-push dev`, which checks it against the env's `members.yaml` and offers the restart (see [Sync secrets with Key Vault](#sync-secrets-with-key-vault)). Versions of the secret are history.
 - **`members.yaml` and Home Assistant files:** on the Azure Files share. Admin commands already rewrite `members.yaml` in place. A hand edit of `members.yaml` (or any file on the share): `just pull dev`, edit `config/dev/members.yaml`, `just push dev` (see [Pull and push an environment](#pull-and-push-an-environment)), then `/admin` → **Reload the access lists**, or restart. Daily backups of the share keep 14 days.
 - Prod (#12) will be the same layout in `pixel-prod`.
+
+### Role sync recovery
+
+**Before upgrading with two-way sync on**, check for earlier failed pushes while the old process is still running. Compare recent admin `access.changed` events with the intended levels in `members.yaml`. Correct any discrepancies and run `/admin` → Discord roles → **Sync everyone**. Resolve failures before restarting with imports enabled. If you cannot reconcile first, keep `DISCORD_ROLE_SYNC=off` during the upgrade and reconcile before enabling it. The old process kept failures only in memory. An older file loads unchanged and cannot tell Pixel which pushes failed.
+
+**After a restart**, Pixel reads `pendingRoles` from the same persistent `members.yaml` before the first sync. Check `/admin` for the pending count. A pending person keeps the saved level, even when Discord disagrees. Other people still sync.
+
+1. Check **People** → **Look someone up…** and verify the intended level. Check the mapped roles, **Manage Roles**, the bot's position above them and whether every linked account is in the server.
+2. Fix any errors and choose **Sync their Discord roles** or **Sync everyone**. If confirmation could not be saved, check that the members folder is writable and the file is valid. Retry the sync. A restart alone cannot clear a hold.
+3. Check that the warning disappears. The original `access.changed` event names the admin and shows `after.pendingRoles: true`. A successful reconciliation logs `access.roles_confirmed`. The usual two-minute grace period applies to the running process.
+
+Keep the whole file in backups. Leave pending entries' IDs, levels and `pendingRoles` intact when editing by hand. Pixel and `just push` check them against the previous copy. Use **Change level…** for a new decision. An invalid marker blocks startup or reload. Restore the last valid decision before restarting. Older versions reject the new field, so clear outstanding changes through Pixel before rolling back.
 
 ## Moderation
 

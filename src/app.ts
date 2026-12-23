@@ -27,7 +27,7 @@ import type { ErrorReporter } from "./core/ports/error-reporter.ts";
 import { type FeedbackSink, nullFeedbackSink } from "./core/ports/feedback.ts";
 import { RateLimiter } from "./core/rate-limit.ts";
 import { CommandRegistry } from "./core/registry.ts";
-import { RoleMirror } from "./core/role-mirror.ts";
+import { MIRRORED_TIERS, RoleMirror } from "./core/role-mirror.ts";
 import { CAPABILITIES } from "./features/capabilities.ts";
 import { buildFeatures } from "./features/index.ts";
 import { SCHEDULE_CAPABILITY } from "./features/schedules/index.ts";
@@ -124,6 +124,8 @@ export function buildCore(
 		logger,
 		reporter,
 		notify: capabilityNotify,
+		roleSync: config.discord.roleSync,
+		mappedTiers: MIRRORED_TIERS.filter((tier) => config.discord.roles[tier] !== undefined),
 	});
 	for (const warning of access.view.warnings) {
 		logger.warn({ event: "access_config.warning" }, warning);

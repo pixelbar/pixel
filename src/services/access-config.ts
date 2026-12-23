@@ -65,6 +65,16 @@ const membersSchema = z.strictObject({
 			ids,
 			// `guest` keeps the entry (and its capabilities) for someone who was demoted.
 			tier: z.enum(["member", "friend", "guest"]),
+			pendingRoles: z
+				.strictObject({
+					revision: z.uuidv4(),
+					tiers: z
+						.array(z.enum(["member", "friend"]))
+						.min(1)
+						.max(2)
+						.refine((list) => new Set(list).size === list.length, "must not repeat a tier"),
+				})
+				.optional(),
 			note: z.string().optional(),
 			capabilities: capabilities.optional(),
 			// Taken away even if their level grants it (ADR 0024).
@@ -118,10 +128,41 @@ export function toRecord(entry: MemberEntry): MemberRecord {
 	return {
 		ids: entry.ids,
 		tier: entry.tier,
+		...(entry.pendingRoles ? { pendingRoles: entry.pendingRoles } : {}),
 		...(entry.note !== undefined ? { note: entry.note } : {}),
 		capabilities: entry.capabilities ?? [],
 		revoked: entry.revoked ?? [],
 	};
+}
+
+/** Hand edits may change notes and grants, but must keep every pending decision intact. */
+export function checkPendingRoles(
+	before: Iterable<Pick<MemberRecord, "ids" | "tier" | "pendingRoles">>,
+	after: Iterable<Pick<MemberRecord, "ids" | "tier" | "pendingRoles">>,
+): void {
+	const pending = [...before].filter((record) => record.pendingRoles);
+	if (!pending.length) return;
+	const byId = new Map(
+		[...after].flatMap((record) => record.ids.map((id) => [id, record] as const)),
+	);
+	for (const record of pending) {
+		const next = byId.get(record.ids[0] as string);
+		if (
+			!next ||
+			next.tier !== record.tier ||
+			!sameEntries(record.ids, next.ids) ||
+			next.pendingRoles?.revision !== record.pendingRoles?.revision ||
+			!sameEntries(next.pendingRoles?.tiers ?? [], record.pendingRoles?.tiers ?? [])
+		) {
+			throw new AccessConfigError(
+				"Keep pendingRoles, the level and all IDs intact until Pixel confirms the Discord roles. Use /admin to change the level or sync roles.",
+			);
+		}
+	}
+}
+
+export function sameEntries(a: readonly string[], b: readonly string[]): boolean {
+	return a.length === b.length && a.every((id) => b.includes(id));
 }
 
 export function buildAccessConfig(

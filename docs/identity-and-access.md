@@ -73,6 +73,7 @@ members:
 
 - Each entry of `ids` must be a **string** like `discord:123456789012345678`: the platform, then a 17–20 digit user ID (an entry has one to ten of them, without repeats). If one is unquoted, or has no platform, Pixel **refuses to start**. Snowflakes are larger than JavaScript's safe integer range, so an unquoted number would be silently rounded to a different user.
 - `tier` must be `member`, `friend` or `guest`. `capabilities` and `revoked` are optional lists of unique names (lowercase words joined by `-`, at most 50). Unknown keys are rejected, which catches typos like `teir`.
+- Optional `pendingRoles` belongs to Pixel. It contains a `revision` (a version 4 UUID) and `tiers` (one or both of `member` and `friend`, without repeats). An absent field means no pending change. Invalid data fails validation. It grants no access.
 - An id that appears in two entries of the same file is an error. Messages name the position (`members[2].ids[1] duplicates members[1].ids[0]`), never the id.
 - `admins` is a list of entries with `ids`, at least one entry, each unique, and each with an entry in `members.yaml`. An ID in both files is expected: admin wins, and the entry's other fields still apply.
 - If either file is missing or invalid, startup fails with a clear message that never includes the file contents.
@@ -184,6 +185,12 @@ Access is decided from Pixel's own data. Where the Discord server uses roles, Pi
 - **Role sync (`DISCORD_ROLE_SYNC=on`):** every minute `core/role-sync.ts` lists who holds the mapped roles and changes `members.yaml` to match: a role holder gets that level (the higher if both, with their username as the note for a new entry), and someone at a mapped level without its role, or who left the server, becomes `guest`. It needs the **Server Members Intent** in the Developer Portal (members are listed over REST; the gateway doesn't request it). Safeguards: admins are never changed; nothing runs unless every configured tier's role works; a level whose role isn't mapped is left alone; someone Pixel pushed roles for in the last two minutes, or whose level changed since the roles were read, is skipped, and so is someone whose last push Discord didn't take, until one does (`/admin` → Discord roles → **Sync everyone**), so an admin's change isn't undone; more than 5 removals in one run are held back and reported. Problems are logged and reported once. Run `/admin` → Discord roles → **Sync everyone** before turning it on.
 - **Threat model:** with the sync on, whoever can hand out the mapped roles in Discord can give Pixel access, including capabilities granted to the whole level. Keep Manage Roles to trusted moderators, and avoid giving sensitive capabilities such as `ha-doors` to a level. Admin can never come from a role.
 - **`/admin` → People → **Look someone up…**** shows the mapped roles someone holds and whether they match their Pixel level. Role names come from Discord moderators, so they are shown as code spans and can't render as formatting, links or mentions.
+
+#### Pending Discord roles
+
+With two-way sync enabled, an admin's level change that adds or removes a mapped role writes `pendingRoles` with the new level **before contacting Discord**. Every ID on that record uses the new level immediately. Even after a restart, stale roles on a second account cannot restore a guest's former access. Grants and explicit revocations stay on the record. A guest has no effective capabilities.
+
+The private admin panel shows outstanding changes. **Sync their Discord roles** retries all linked accounts together. **Sync everyone** does the same for each pending person. Only a complete push for the current revision, level and accounts clears the marker. Inbound imports never set or clear it. A later role change can then update the level as usual. See [recovery and upgrades](runbook.md#role-sync-recovery).
 
 ### Audit in phase 1
 

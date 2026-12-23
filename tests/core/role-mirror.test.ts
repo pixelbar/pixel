@@ -183,6 +183,17 @@ describe("appliedSince", () => {
 		expect(mirror.pushFailed("1")).toBe(false);
 		await mirror.apply("1", "member", "why");
 		expect(mirror.pushFailed("1")).toBe(true);
+		result = { kind: "unconfigured" };
+		await mirror.apply("1", "member", "why");
+		expect(mirror.pushFailed("1")).toBe(true);
+		result = {
+			kind: "updated",
+			added: [],
+			removed: ["friend"],
+			off: [{ tier: "member", reason: "off" }],
+		};
+		await mirror.apply("1", "member", "why");
+		expect(mirror.pushFailed("1")).toBe(true);
 		result = { kind: "in-sync", off: [] };
 		await mirror.apply("1", "member", "why");
 		expect(mirror.pushFailed("1")).toBe(false);

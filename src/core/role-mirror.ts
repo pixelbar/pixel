@@ -107,6 +107,8 @@ export class RoleMirror {
 	readonly #applied = new Map<string, number>();
 	/** People whose last push Discord didn't take, until one does. */
 	readonly #pushFailed = new Set<string>();
+	/** Never let an older request change Discord after a newer one was confirmed. */
+	readonly #inFlight = new Set<string>();
 	/** Whether the last `holders` call threw, so an outage is reported once, not every run. */
 	#holdersThrew = false;
 
@@ -134,15 +136,23 @@ export class RoleMirror {
 
 	async apply(userId: string, wanted: WantedLevel, reason: string): Promise<MirrorResult> {
 		if (!this.#backend) return { kind: "unconfigured" };
+		if (this.#inFlight.has(userId)) {
+			return { kind: "failed", reason: "a role update is already in progress. Try again shortly" };
+		}
+		this.#inFlight.add(userId);
 		this.#remember(userId);
 		let result: MirrorResult;
 		try {
 			result = await this.#backend.apply(userId, wanted, reason);
 		} catch (error) {
 			result = this.#unexpected(error, "apply", (why) => ({ kind: "failed", reason: why }));
+		} finally {
+			this.#inFlight.delete(userId);
+			this.#remember(userId);
 		}
 		if (result.kind === "failed") this.#pushFailed.add(userId);
-		else this.#pushFailed.delete(userId);
+		else if (result.kind !== "unconfigured" && result.off.length === 0)
+			this.#pushFailed.delete(userId);
 		return result;
 	}
 
@@ -186,7 +196,9 @@ export class RoleMirror {
 	 * can't undo it.
 	 */
 	appliedSince(userId: string, since: number): boolean {
-		return (this.#applied.get(userId) ?? Number.NEGATIVE_INFINITY) >= since;
+		return (
+			this.#inFlight.has(userId) || (this.#applied.get(userId) ?? Number.NEGATIVE_INFINITY) >= since
+		);
 	}
 
 	/**

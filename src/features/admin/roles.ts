@@ -1,7 +1,8 @@
-import { TIER_LABELS } from "../../core/access.ts";
+import { type PlatformActor, splitRef, TIER_LABELS } from "../../core/access.ts";
 import type { ResolvedUser, SubcommandDefinition } from "../../core/command.ts";
+import { UserFacingError } from "../../core/errors.ts";
 import { escapeMarkdown, inlineCode } from "../../core/format.ts";
-import type { AccessView } from "../../core/ports/access-store.ts";
+import type { AccessStore, AccessView, MemberRecord } from "../../core/ports/access-store.ts";
 import type {
 	Inspection,
 	MirrorResult,
@@ -18,6 +19,65 @@ import type {
  */
 
 export type RoleCommandDeps = Pick<RoleMirror, "apply" | "states">;
+
+const PENDING =
+	"Role imports are paused for this person. Check the role mapping and sync their Discord roles again.";
+
+type Push = { results: MirrorResult[]; warning?: string };
+
+/** Reconcile a pending decision in one pass. Never combine successes from different attempts. */
+export async function pushRoles(
+	access: Pick<AccessStore, "view" | "apply">,
+	roles: Pick<RoleMirror, "apply">,
+	id: string,
+	by: PlatformActor,
+	changed?: MemberRecord,
+): Promise<Push> {
+	const record = access.view.records.get(id);
+	if (
+		changed &&
+		(changed.tier !== record?.tier ||
+			changed.pendingRoles?.revision !== record.pendingRoles?.revision)
+	) {
+		return {
+			results: [],
+			warning: "The level changed again. Refresh before syncing Discord roles.",
+		};
+	}
+	const wanted = record?.tier ?? "guest";
+	const reason = mirrorReason(changed ? "Set to" : "Synced to", wanted, by);
+	if (!record?.pendingRoles) return { results: [await roles.apply(id, wanted, reason)] };
+
+	const results = await Promise.all(
+		record.ids.map((ref) => roles.apply(splitRef(ref).userId, wanted, reason)),
+	);
+	for (const result of results) {
+		if (result.kind === "failed") return { results, warning: `${result.reason}. ${PENDING}` };
+		if (result.kind === "unconfigured" || result.off.length) return { results, warning: PENDING };
+	}
+	try {
+		const { ids, tier, pendingRoles } = record;
+		await access.apply({ kind: "confirm-roles", id, expected: { ids, tier, pendingRoles } }, by);
+	} catch (error) {
+		if (!(error instanceof UserFacingError)) throw error;
+		return { results, warning: `Couldn't save Discord's confirmation. ${PENDING}` };
+	}
+	return { results };
+}
+
+export function pushLine(push: Push, context: "change" | "sync"): string | undefined {
+	if (push.warning) return push.warning;
+	if (push.results.length > 1) return "Discord roles confirmed for all linked accounts.";
+	const [result] = push.results;
+	return result && mirrorLine(result, context);
+}
+
+export function pendingWarning(view: AccessView): string {
+	const count = [...new Set(view.records.values())].filter((record) => record.pendingRoles).length;
+	return count
+		? `\nWaiting for Discord to confirm ${count} level ${count === 1 ? "change" : "changes"}. Role imports are paused for those accounts. Check the roles, then run **Sync everyone**.`
+		: "";
+}
 
 /** What Pixel's own data says someone should hold. Unlisted people are guests. */
 export function wantedFor(view: Pick<AccessView, "records">, userId: string): WantedLevel {
@@ -107,7 +167,7 @@ function describe(user: ResolvedUser): string {
 }
 
 export function createRoleSubcommands(
-	access: Pick<{ view: AccessView }, "view">,
+	access: Pick<AccessStore, "view" | "apply">,
 	roles: RoleCommandDeps,
 ): SubcommandDefinition[] {
 	return [
@@ -127,13 +187,14 @@ export function createRoleSubcommands(
 			handler: async ({ users, principal, logger }) => {
 				const states = await roles.states();
 				if (states.every((state) => state.status === "unconfigured")) {
-					return { text: "Role mirroring isn't configured, so there is nothing to sync." };
+					return {
+						text:
+							"Role mirroring isn't configured, so there is nothing to sync." +
+							pendingWarning(access.view),
+					};
 				}
 				const view = access.view;
-				const syncOne = (userId: string) => {
-					const wanted = wantedFor(view, userId);
-					return roles.apply(userId, wanted, mirrorReason("Synced to", wanted, principal));
-				};
+				const syncOne = (userId: string) => pushRoles(access, roles, userId, principal);
 
 				const target = users.user;
 				if (target) {
@@ -142,8 +203,9 @@ export function createRoleSubcommands(
 					return {
 						embeds: [
 							{
-								title: "Discord roles synced",
-								accent: result.kind === "failed" ? "negative" : "positive",
+								title: result.warning ? "Discord roles pending" : "Discord roles synced",
+								accent:
+									result.warning || result.results[0]?.kind === "failed" ? "negative" : "positive",
 								fields: [
 									{ name: "Person", value: describe(target) },
 									{
@@ -151,7 +213,7 @@ export function createRoleSubcommands(
 										value: TIER_LABELS[view.discord.get(target.id) ?? "guest"],
 										inline: true,
 									},
-									{ name: "Result", value: mirrorLine(result, "sync") ?? "Nothing to do." },
+									{ name: "Result", value: pushLine(result, "sync") ?? "Nothing to do." },
 								],
 							},
 						],
@@ -160,31 +222,41 @@ export function createRoleSubcommands(
 
 				// Everyone in Pixel's lists. People who hold a role but aren't listed can't be
 				// found without a privileged Discord intent, so they're left alone.
-				const ids = [...view.records.keys()];
+				const ids = new Set(view.records.keys());
+				const people = ids.size;
 				let updated = 0;
 				let inSync = 0;
 				const failures = new Map<string, number>();
 				let off: TierOff[] = [];
 				for (const id of ids) {
-					const result = await syncOne(id);
-					if (result.kind === "updated") updated++;
-					else if (result.kind === "in-sync") inSync++;
-					else if (result.kind === "failed") {
-						failures.set(result.reason, (failures.get(result.reason) ?? 0) + 1);
+					// Re-read each person just before pushing. An admin may have changed
+					// their level while we were syncing someone else.
+					const record = access.view.records.get(id);
+					if (!record) continue;
+					if (record.pendingRoles) {
+						for (const ref of record.ids) ids.delete(splitRef(ref).userId);
 					}
-					if (result.kind === "updated" || result.kind === "in-sync") off = result.off;
+					const push = await syncOne(id);
+					for (const result of push.results) {
+						if (result.kind === "failed") {
+							failures.set(result.reason, (failures.get(result.reason) ?? 0) + 1);
+						} else if (result.kind === "unconfigured" || (push.warning && result.off.length)) {
+							const reason = "Discord couldn't confirm all mapped roles";
+							failures.set(reason, (failures.get(reason) ?? 0) + 1);
+						} else if (result.kind === "updated") updated++;
+						else if (result.kind === "in-sync") inSync++;
+						if ("off" in result && result.off.length) off = result.off;
+					}
 				}
 				const failed = [...failures.values()].reduce((sum, count) => sum + count, 0);
-				logger.info(
-					{ event: "admin.sync", people: ids.length, updated, inSync, failed },
-					"synced everyone",
-				);
+				const pending = pendingWarning(access.view);
+				logger.info({ event: "admin.sync", people, updated, inSync, failed }, "synced everyone");
 				return {
 					embeds: [
 						{
 							title: "Discord roles synced",
-							accent: failed > 0 ? "warning" : "positive",
-							description: `${ids.length} ${ids.length === 1 ? "person" : "people"} in Pixel's lists. People who hold a role but aren't listed aren't touched.${offNote(off)}`,
+							accent: failed > 0 || pending ? "warning" : "positive",
+							description: `${people} ${people === 1 ? "person" : "people"} in Pixel's lists. People who hold a role but aren't listed aren't touched.${offNote(off)}${pending}`,
 							fields: [
 								{ name: "Updated", value: String(updated), inline: true },
 								{ name: "Already matched", value: String(inSync), inline: true },

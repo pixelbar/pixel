@@ -260,6 +260,22 @@ const mirrorFor = (rest: RoleRest, mapping: RoleMapping = BOTH) =>
 	new DiscordRoleMirror({ rest, guildId: GUILD, botId: BOT, mapping });
 
 describe("DiscordRoleMirror", () => {
+	it("doesn't mistake missing role data for a confirmed demotion or an empty list", async () => {
+		const { rest, calls } = fakeDiscord();
+		const mirror = mirrorFor({
+			...rest,
+			get: async (route) => {
+				if (route.endsWith(`/members/${PERSON}`)) return {};
+				if (route.endsWith("/members"))
+					return [{ user: { id: PERSON, username: "example" }, roles: [null] }];
+				return rest.get(route);
+			},
+		});
+		expect(await mirror.apply(PERSON, "guest", "why")).toMatchObject({ kind: "failed" });
+		expect(await mirror.holders()).toMatchObject({ kind: "failed" });
+		expect(calls.every((call) => call.method === "get")).toBe(true);
+	});
+
 	it("reports each tier's state, checked fresh", async () => {
 		const { rest, calls } = fakeDiscord();
 		const mirror = mirrorFor(rest);

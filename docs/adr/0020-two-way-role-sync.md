@@ -16,11 +16,12 @@ Pixel mirrored levels to Discord roles one way only: an admin set someone's leve
   - admins are never changed (they come from `admins.yaml`);
   - nothing runs unless every configured tier's role is working (exists, unambiguous, below the bot), so a renamed or deleted role can't make everyone look like they lost it;
   - a level whose role isn't mapped is left alone;
-  - someone whose roles Pixel pushed in the last two minutes (an admin's `/admin level set` or `/admin sync`) is skipped, and so is anyone whose level changed after the roles were read, so the sync can't undo an admin's change;
-  - someone whose last push Discord didn't take is skipped until a push for them works (`/admin sync`), so a role Pixel couldn't set doesn't undo the admin's change once the two minutes are up;
+  - a push in progress, a push in the last two minutes or a failed push on any linked account protects the whole record. The store also checks the planned level and IDs against the file just before importing;
+  - **an admin's pending change survives restarts** (#262). With two-way sync on, changing a level that adds or removes a mapped role saves `pendingRoles` in the same atomic write as the level. It holds a fresh revision and the affected mapped tiers. Imports, capability edits and unchanged levels never start a hold. Switching sync off preserves existing holds;
+  - only a complete outbound push for **every** Discord ID in that entry can clear the hold. Each account must already match or accept all changes, with no configured tier off. Pixel checks the revision, level, IDs and required mappings again before saving confirmation. Missing data, a partial failure or a failed save leaves the hold in place. A matching inbound snapshot alone cannot confirm a push;
   - more than 5 removals in one run are all held back and reported to Sentry once, as that looks like a mistake;
   - a persistent problem, or an outage reading the roles, is reported once, not every minute.
-- **Pushing still happens** on `/admin level set` and `/admin sync`. When the two disagree after the grace period, Discord's role wins.
+- **Pushing still happens** on **Change level…**, **Sync their Discord roles** and **Sync everyone** in `/admin`. After confirmation and the usual grace period, Discord's role wins again.
 
 This **supersedes** the one-way rule in AGENTS.md rule 13 and "Discord role mirroring" in `identity-and-access.md`.
 
@@ -28,5 +29,5 @@ This **supersedes** the one-way rule in AGENTS.md rule 13 and "Discord role mirr
 
 - Anyone who can hand out the mapped roles in Discord can now give someone Pixel access, including capabilities granted to a whole level (for example `ha-doors` if it were given to members). Keep the roles' "Manage Roles" rights to trusted moderators, and think twice before granting sensitive capabilities to a level.
 - Taking a role away (or someone leaving the server) makes them a guest within a minute. Their entry, note and own capabilities stay, inactive.
-- Before turning the sync on, run `/admin sync` so everyone Pixel lists holds their role; otherwise the first run would hold back their removal and report it.
+- Before enabling sync or upgrading from a version that only remembered failures in memory, reconcile existing differences as described in the [runbook](../runbook.md#role-sync-recovery). Old files have no pending changes to restore.
 - One extra REST request per 1000 server members every minute.

@@ -22,14 +22,15 @@ import {
 	RoleMirror,
 	type TierMirrorState,
 } from "../../../src/core/role-mirror.ts";
+import { RoleSync } from "../../../src/core/role-sync.ts";
 import { createAdminFeature } from "../../../src/features/admin/index.ts";
-import { ConfigTierSource } from "../../../src/services/access-config.ts";
+import { ConfigTierSource, StoreCapabilitySource } from "../../../src/services/access-config.ts";
 import { FileAccessStore, nodeFileOps } from "../../../src/services/access-store.ts";
 import { DoorbellSettings } from "../../../src/services/doorbell-settings.ts";
 import { HomeDeviceStore } from "../../../src/services/home-devices.ts";
 import { KindSwitch } from "../../../src/services/kind-switch.ts";
 import { type AdminOp, runAdmin } from "../../../src/testing/admin.ts";
-import { IDS } from "../../../src/testing/fixtures.ts";
+import { actor, IDS } from "../../../src/testing/fixtures.ts";
 import { inMemoryParking } from "../../../src/testing/parking.ts";
 
 const TARGET = "100000000000000050";
@@ -89,12 +90,20 @@ function fakeBackend(overrides: Partial<MirrorBackend> = {}): Fake {
 	};
 }
 
-function setup(backend?: Fake, homeBackend?: HomeBackend, runtime: "local" | "cloud" = "local") {
+function setup(
+	backend?: Fake,
+	homeBackend?: HomeBackend,
+	runtime: "local" | "cloud" = "local",
+	roleSync = false,
+	ops = nodeFileOps,
+) {
 	const store = FileAccessStore.open({
 		paths: { adminsFile: join(dir, "admins.yaml"), membersFile },
 		logger: logger(),
 		reporter,
-		ops: nodeFileOps,
+		ops,
+		roleSync,
+		mappedTiers: ["member", "friend"],
 	});
 	const roles = new RoleMirror({ logger: logger(), reporter });
 	const home = new Home({ logger: logger(), reporter });
@@ -173,6 +182,168 @@ beforeEach(() => {
 });
 
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+describe("durable role reconciliation", () => {
+	function restart(backend: Fake, ops = nodeFileOps) {
+		const { store, dispatcher, roles } = setup(backend, undefined, "local", true, ops);
+		const sync = new RoleSync({
+			access: store,
+			roles,
+			logger: logger(),
+			reporter,
+			everyMs: 60_000,
+		});
+		const identity = new IdentityService(
+			[new ConfigTierSource(store)],
+			[new StoreCapabilitySource(store)],
+		);
+		return { store, dispatcher, sync, identity };
+	}
+
+	const demote = (dispatcher: Dispatcher) =>
+		run(dispatcher, "set-level", { level: "guest" }, human(SECOND));
+	const stale: MirrorBackend["holders"] = async () => ({
+		kind: "ok",
+		self: TARGET,
+		managed: ["member", "friend"],
+		people: [
+			{ userId: SECOND, username: "stale", tiers: ["member"] },
+			{ userId: IDS.friend, username: "friend", tiers: ["friend"] },
+			{ userId: IDS.guest, username: "ordinary", tiers: ["friend"] },
+		],
+	});
+
+	it("keeps a failed demotion across ticks and restarts, then imports normally after full confirmation", async () => {
+		writeFileSync(
+			membersFile,
+			"tiers:\n  member:\n    capabilities: [ha-lights, parking]\n" +
+				MEMBERS.replace(
+					`"discord:${SECOND}"]\n    tier: member`,
+					`"discord:${SECOND}"]\n    tier: member\n    capabilities: [openr]\n    revoked: [ha-lights]\n    note: private note`,
+				),
+		);
+		const atPush: string[] = [];
+		const first = fakeBackend({
+			apply: async (id) => {
+				atPush.push(read());
+				return id === SECOND
+					? { kind: "failed", reason: "permission denied" }
+					: { kind: "in-sync", off: [] };
+			},
+		});
+		const result = await demote(restart(first).dispatcher);
+		expect(result.private).toBe(true);
+		expect(fieldsOf(result)["Discord roles"]).toContain("Role imports are paused");
+		expect(first.apply).toHaveBeenCalledTimes(2);
+		for (const saved of atPush) expect(saved).toContain("pendingRoles:");
+		const audit = logs.filter((l) => l.obj.event === "access.changed");
+		expect(audit).toHaveLength(1);
+		expect(audit[0]?.obj).toMatchObject({
+			user: `discord:${IDS.admin}`,
+			target: `discord:${SECOND}`,
+			kind: "set-tier",
+			before: { tier: "member" },
+			after: { tier: "guest", pendingRoles: true, capabilities: ["openr"], revoked: ["ha-lights"] },
+		});
+		expect(JSON.stringify(audit)).not.toContain("private note");
+		for (let boot = 0; boot < 2; boot++) {
+			const { sync, identity, store, dispatcher } = restart(fakeBackend({ holders: stale }));
+			expect(fieldsOf(await run(dispatcher, "status", {}))["Discord roles"]).toContain(
+				"Waiting for Discord",
+			);
+			for (let tick = 0; tick < 3; tick++) {
+				expect(await sync.run()).toMatchObject({ skipped: 1 });
+				for (const userId of [IDS.member, SECOND]) {
+					expect(await identity.resolve(actor({ userId }))).toMatchObject({
+						tier: "guest",
+						capabilities: [],
+					});
+				}
+				expect(store.view.records.get(IDS.guest)).toMatchObject({ tier: "friend" });
+				expect(store.view.records.get(IDS.guest)?.pendingRoles).toBeUndefined();
+				expect(store.view.discord.get(IDS.admin)).toBe("admin");
+			}
+		}
+		const repaired = fakeBackend({
+			apply: async () => ({ kind: "updated", added: [], removed: ["member"], off: [] }),
+		});
+		await run(restart(repaired).dispatcher, "sync", {}, human(IDS.member));
+		expect(repaired.apply).toHaveBeenCalledTimes(2);
+		expect(read()).not.toContain("pendingRoles");
+		expect(logs.filter((l) => l.obj.event === "access.roles_confirmed")).toHaveLength(1);
+		const { sync, identity } = restart(fakeBackend({ holders: stale }));
+		expect(await sync.run()).toMatchObject({ applied: 1 });
+		expect(await identity.resolve(actor({ userId: SECOND }))).toMatchObject({
+			tier: "member",
+			capabilities: ["openr", "parking"],
+		});
+		expect(read()).not.toContain("pendingRoles");
+	});
+
+	it("keeps a hold through missing or partial mappings and clears it on a full bulk sync", async () => {
+		const backend = fakeBackend({ apply: async () => ({ kind: "unconfigured" }) });
+		const { dispatcher } = restart(backend);
+		expect(fieldsOf(await demote(dispatcher))["Discord roles"]).toContain("paused");
+		backend.apply.mockResolvedValue({ kind: "in-sync", off: [{ tier: "member", reason: "off" }] });
+		const retry = await run(dispatcher, "sync", {});
+		expect(retry.private).toBe(true);
+		expect(retry.reply.embeds?.[0]?.description).toContain("paused");
+		expect(read()).toContain("pendingRoles");
+		backend.apply.mockReset().mockResolvedValue({ kind: "in-sync", off: [] });
+		await run(dispatcher, "sync", {});
+		expect(backend.apply).toHaveBeenCalledTimes(5);
+		expect(read()).not.toContain("pendingRoles");
+	});
+
+	it("cannot confirm a newer decision with an old success, even at the same tier", async () => {
+		const started = Promise.withResolvers<void>();
+		const finish = Promise.withResolvers<MirrorResult>();
+		const backend = fakeBackend({
+			apply: async () => {
+				started.resolve();
+				return finish.promise;
+			},
+		});
+		const { dispatcher, store } = restart(backend);
+		const old = demote(dispatcher);
+		await started.promise;
+		const revision = () => store.view.records.get(SECOND)?.pendingRoles?.revision;
+		const first = revision();
+		await run(dispatcher, "set-level", { level: "friend" }, human(IDS.member));
+		await demote(dispatcher);
+		const newest = revision();
+		expect(newest).toBeDefined();
+		expect(newest).not.toBe(first);
+		finish.resolve({ kind: "in-sync", off: [] });
+		await old;
+		expect(restart(fakeBackend()).store.view.records.get(SECOND)?.pendingRoles?.revision).toBe(
+			newest,
+		);
+	});
+
+	it("leaves the old file on an interrupted tier write and the hold on an interrupted confirmation", async () => {
+		const backend = fakeBackend();
+		const rename = vi.fn(nodeFileOps.rename);
+		const { dispatcher } = restart(backend, { ...nodeFileOps, rename });
+		const fail = () => {
+			throw new Error("storage unavailable");
+		};
+		rename.mockImplementationOnce(fail);
+		await demote(dispatcher);
+		expect(read()).toBe(MEMBERS);
+		expect(backend.apply).not.toHaveBeenCalled();
+		rename.mockImplementationOnce(nodeFileOps.rename).mockImplementationOnce(fail);
+		const result = await demote(dispatcher);
+		expect(result.private).toBe(true);
+		expect(fieldsOf(result)["Discord roles"]).toContain("Couldn't save");
+		const { sync, store } = restart(fakeBackend({ holders: stale }));
+		await sync.run();
+		expect(store.view.records.get(SECOND)).toMatchObject({
+			tier: "guest",
+			pendingRoles: expect.anything(),
+		});
+	});
+});
 
 describe("/admin → People → **Change level…** mirrors to Discord", () => {
 	it("updates Pixel first, then Discord, and passes an audit-log reason naming the admin", async () => {

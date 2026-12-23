@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import {
 	closeSync,
 	copyFileSync,
@@ -7,7 +8,7 @@ import {
 	renameSync,
 	statSync,
 	unlinkSync,
-	writeSync,
+	writeFileSync,
 } from "node:fs";
 import { dirname } from "node:path";
 import { isMap, isSeq, parseDocument, type Scalar, type YAMLMap, type YAMLSeq } from "yaml";
@@ -26,6 +27,7 @@ import type {
 	AccessChangeResult,
 	AccessStore,
 	AccessView,
+	GrantTier,
 	MemberRecord,
 	ReloadResult,
 	TierCapabilityChange,
@@ -38,12 +40,14 @@ import {
 	AccessConfigError,
 	type AccessConfigPaths,
 	buildAccessConfig,
+	checkPendingRoles,
 	DISCORD_ID,
 	loadAccessFiles,
 	MAX_CAPABILITIES,
 	type MembersFile,
 	parseMembers,
 	readFile,
+	sameEntries,
 	toRecord,
 } from "./access-config.ts";
 
@@ -86,7 +90,7 @@ export const nodeFileOps: FileOps = {
 	writeTemp(path, data, mode) {
 		const fd = openSync(path, "wx", mode);
 		try {
-			writeSync(fd, data);
+			writeFileSync(fd, data);
 			fsyncSync(fd);
 		} finally {
 			closeSync(fd);
@@ -114,6 +118,9 @@ export type FileAccessStoreDeps = {
 	logger: Logger;
 	reporter: ErrorReporter;
 	ops?: FileOps;
+	roleSync?: boolean;
+	/** Configured tiers, even if Discord can't currently resolve them. */
+	mappedTiers?: readonly GrantTier[];
 	/** DMs the person when capabilities actually change. Optional so tests can omit it. */
 	notify?: Pick<CapabilityNotifier, "notify">;
 };
@@ -123,6 +130,8 @@ export class FileAccessStore implements AccessStore {
 	readonly #logger: Logger;
 	readonly #reporter: ErrorReporter;
 	readonly #ops: FileOps;
+	readonly #roleSync: boolean;
+	readonly #mappedTiers: readonly GrantTier[];
 	readonly #notify: Pick<CapabilityNotifier, "notify"> | undefined;
 	#view: AccessView;
 	#admins: string[][];
@@ -132,6 +141,8 @@ export class FileAccessStore implements AccessStore {
 		this.#logger = deps.logger;
 		this.#reporter = deps.reporter;
 		this.#ops = deps.ops ?? nodeFileOps;
+		this.#roleSync = deps.roleSync ?? false;
+		this.#mappedTiers = deps.mappedTiers ?? [];
 		this.#notify = deps.notify;
 		this.#admins = loaded.admins;
 		this.#view = loaded.view;
@@ -185,6 +196,10 @@ export class FileAccessStore implements AccessStore {
 		let loaded: ReturnType<typeof loadAccessFiles>;
 		try {
 			loaded = loadAccessFiles(this.#paths);
+			checkPendingRoles(
+				new Set(this.#view.records.values()),
+				new Set(loaded.view.records.values()),
+			);
 		} catch (error) {
 			if (!(error instanceof AccessConfigError)) throw error;
 			this.#logger.warn(
@@ -216,20 +231,53 @@ export class FileAccessStore implements AccessStore {
 		const { id } = change;
 		const ref = `discord:${id}`;
 		validateChange(change);
-		// Admins come only from admins.yaml. Their members entry may still hold capabilities.
-		// This covers every id of an admin's, so a second account can't be used to demote them.
-		if (change.kind === "set-tier" && this.#isAdminPerson(id)) {
-			throw new AccessStoreError(
-				"That person is an admin. Admins come from admins.yaml, so their level can't be changed here.",
-			);
-		}
-
 		const raw = this.#read(file);
 		const doc = parseDocument(raw);
 		const parsed = this.#parseCurrent(raw, file);
 		const current = parsed.members;
 		const index = current.findIndex((entry) => entry.ids.includes(ref));
 		const before = index >= 0 ? toRecord(current[index] as (typeof current)[number]) : null;
+
+		if (change.kind === "confirm-roles") {
+			const { expected } = change;
+			if (
+				!before?.pendingRoles ||
+				before.pendingRoles.revision !== expected.pendingRoles?.revision ||
+				before.tier !== expected.tier ||
+				!sameEntries(before.ids, expected.ids) ||
+				!before.pendingRoles.tiers.every((tier) => this.#mappedTiers.includes(tier))
+			) {
+				throw new AccessStoreError(
+					"The pending level, accounts or role mapping changed. Sync Discord roles again.",
+				);
+			}
+			doc.deleteIn(["members", index, "pendingRoles"]);
+			this.#save(doc, raw);
+			this.#logger.info(
+				{ event: "access.roles_confirmed", ...actorLogFields(by), target: ref },
+				"Discord roles confirmed",
+			);
+			return { before, after: this.#view.records.get(id) as MemberRecord };
+		}
+		if (change.kind === "set-tier") {
+			// Protect every ID of an admin in both the loaded view and a hand-edited file.
+			if (this.#isAdminPerson(id, before)) {
+				throw new AccessStoreError(
+					"That person is an admin. Admins come from admins.yaml, so their level can't be changed here.",
+				);
+			}
+			const expected = change.fromRoles;
+			if (
+				expected !== undefined &&
+				(before?.pendingRoles ||
+					before?.tier !== expected?.tier ||
+					(before && expected && !sameEntries(before.ids, expected.ids)))
+			) {
+				throw new AccessStoreError(
+					"The membership changed or is waiting for Discord. Skipping this import.",
+				);
+			}
+		}
 
 		if (change.kind === "set-capabilities" && !before) {
 			throw new AccessStoreError("That person isn't in the access list yet. Set their tier first.");
@@ -248,14 +296,34 @@ export class FileAccessStore implements AccessStore {
 		if (
 			before &&
 			capabilityWrite &&
-			sameCapabilities(before.capabilities, capabilityWrite.capabilities) &&
+			sameEntries(before.capabilities, capabilityWrite.capabilities) &&
 			(capabilityWrite.revoked === undefined ||
-				sameCapabilities(before.revoked, capabilityWrite.revoked))
+				sameEntries(before.revoked, capabilityWrite.revoked))
 		) {
 			return { before, after: before };
 		}
 
 		edit(doc, change, index, note, capabilityWrite);
+		if (
+			change.kind === "set-tier" &&
+			change.fromRoles === undefined &&
+			(before?.tier ?? "guest") !== change.tier
+		) {
+			// A mapped role is either being added or removed. Carry any unresolved
+			// mapping forward even if sync was switched off in the meantime.
+			const needsPush = this.#mappedTiers.some(
+				(tier) => tier === before?.tier || tier === change.tier,
+			);
+			if (before?.pendingRoles || (this.#roleSync && needsPush)) {
+				doc.setIn(
+					["members", index < 0 ? current.length : index, "pendingRoles"],
+					doc.createNode({
+						revision: randomUUID(),
+						tiers: [...new Set([...(before?.pendingRoles?.tiers ?? []), ...this.#mappedTiers])],
+					}),
+				);
+			}
+		}
 		const nextFile = this.#save(doc, raw);
 		const updated = nextFile.members.find((entry) => entry.ids.includes(ref));
 		const after = toRecord(updated as NonNullable<typeof updated>);
@@ -275,7 +343,7 @@ export class FileAccessStore implements AccessStore {
 		const raw = this.#read(file);
 		const doc = parseDocument(raw);
 		const before = this.#parseCurrent(raw, file).tiers[change.tier];
-		if (sameCapabilities(before, change.capabilities)) return { before, after: before };
+		if (sameEntries(before, change.capabilities)) return { before, after: before };
 
 		editTier(doc, change);
 		const after = this.#save(doc, raw).tiers[change.tier];
@@ -303,10 +371,10 @@ export class FileAccessStore implements AccessStore {
 	}
 
 	/** Whether this Discord user, or any other id of the same person, is an admin. */
-	#isAdminPerson(userId: string): boolean {
-		const person = this.#view.records.get(userId);
-		const userIds = person ? person.ids.map((ref) => splitRef(ref).userId) : [userId];
-		return userIds.some((other) => this.#view.discord.get(other) === "admin");
+	#isAdminPerson(userId: string, current: MemberRecord | null): boolean {
+		const loaded = this.#view.records.get(userId);
+		const refs = [...(loaded?.ids ?? []), ...(current?.ids ?? [])];
+		return refs.some((ref) => this.#view.discord.get(splitRef(ref).userId) === "admin");
 	}
 
 	#read(file: string) {
@@ -324,6 +392,7 @@ export class FileAccessStore implements AccessStore {
 			const parsed = parseMembers(raw, file);
 			// The same cross-file checks as startup: an id in two entries, an admin with no entry.
 			buildAccessConfig(this.#admins, parsed, this.#paths);
+			checkPendingRoles(new Set(this.#view.records.values()), parsed.members);
 			return parsed;
 		} catch (error) {
 			if (!(error instanceof AccessConfigError)) throw error;
@@ -363,7 +432,7 @@ export class FileAccessStore implements AccessStore {
 
 	/** The one place every change is recorded: who, to whom, before and after. */
 	#audit(
-		change: AccessChange,
+		change: Exclude<AccessChange, { kind: "confirm-roles" }>,
 		by: PlatformActor,
 		before: MemberRecord | null,
 		after: MemberRecord,
@@ -419,20 +488,21 @@ export class FileAccessStore implements AccessStore {
 	}
 }
 
-/** Tier and capabilities only. Notes are free text about a person and stay out of logs. */
+/** Keep notes and reconciliation revisions out of the audit log. */
 function summarise(record: MemberRecord | null) {
 	return record
-		? { tier: record.tier, capabilities: record.capabilities, revoked: record.revoked }
+		? {
+				tier: record.tier,
+				capabilities: record.capabilities,
+				revoked: record.revoked,
+				...(record.pendingRoles ? { pendingRoles: true } : {}),
+			}
 		: null;
-}
-
-function sameCapabilities(left: readonly string[], right: readonly string[]): boolean {
-	return left.length === right.length && left.every((name) => right.includes(name));
 }
 
 function validateChange(change: AccessChange): void {
 	if (!DISCORD_ID.test(change.id)) throw new AccessStoreError("That isn't a valid user ID.");
-	validateReason(change.reason);
+	if (change.kind !== "confirm-roles") validateReason(change.reason);
 	if (change.kind === "set-capabilities") {
 		const modes = [change.capabilities, change.grant, change.revoke].filter(
 			(list) => list !== undefined,
@@ -511,7 +581,7 @@ function setList(
 /** Edits the YAML document in place, keeping comments, order and quoting. `note` is new only. */
 function edit(
 	doc: ReturnType<typeof parseDocument>,
-	change: AccessChange,
+	change: Exclude<AccessChange, { kind: "confirm-roles" }>,
 	index: number,
 	note: string | undefined,
 	capabilityWrite:
