@@ -246,9 +246,24 @@ Someone unlocked (or locked) a door who shouldn't have, a door moved when nobody
 
 **Who can apply:** Owner on subscription `d150e252-e2f0-47fb-8a4a-c3f29e9aebd4`. Later changes: [`infra/bootstrap/README.md`](../infra/bootstrap/README.md).
 
-**GitHub Environment `prod`** (reviewers, branch `main`) needs `ARM_CLIENT_ID`, `ARM_TENANT_ID` and `ARM_SUBSCRIPTION_ID` as **variables**, not secrets. Values: [`infra/bootstrap/README.md`](../infra/bootstrap/README.md). Azure `dev` uses local `az` (`just tf-apply dev`, `just deploy dev`), or Environment `dev` `ARM_*` for the Deploy dev workflow. Terraform plan on PRs uses Environment `dev` / `prod` `ARM_*` and **fails closed** if they are missing. The prod plan runs with `-refresh=false`: GitHub is not Key Vault Secrets User on `pixel-prod-kv` (ADR 0012; since ADR 0014 it may read the `discord-token` secret only), so refreshing the other secrets in state would fail with 403. It plans with the example tfvars, so it shows the Key Vault secrets being removed; that is expected and it never applies. Before applying prod, run `just tf-plan prod` locally for the real plan. Coding agents must not apply prod.
+**Deployment credentials** belong to Deploy dev (`dev`) and Release (`prod`). Each GitHub environment gets its own `ARM_CLIENT_ID` and the matching `ARM_TENANT_ID` and `ARM_SUBSCRIPTION_ID` from [bootstrap](../infra/bootstrap/README.md). Local deploys use the maintainer's Azure CLI login.
 
-**Do not** apply bootstrap from GitHub Actions, and do not run a second Pixel bot against the same Discord token.
+### Terraform plan migration
+
+Coordinate [#263](https://github.com/pixelbar/pixel/issues/263) with a repository admin and the Azure bootstrap owner. Review the [permissions matrix](infra.md#terraform-permissions) privately together. Keep the repository variable `TF_PLANS_ENABLED` unset until step 4. This switch gates the checked-in workflow only. A modified workflow could request an environment directly, so protect the environments first.
+
+1. **Close the existing access paths.** Protect any existing plan environments first or revoke their federated credentials until protected. Check recent environment deployments and Azure sign-ins for unexpected use. Activate a ruleset on `main` that restricts deletion and blocks force pushes. Leave **Require a pull request before merging** off because Release pushes its version bump directly. Review changes in PRs and check the commit again at environment approval. In **Settings → Environments** select only branch `main` for `dev-plan` and `prod-plan` (create missing environments) and `prod`. Exclude tags and PR merge refs. Set yourself as a required environment reviewer, leave **Prevent self-review** unchecked and disable admin bypass. This lets you approve your own run after checking the commit. Use the same approval settings on `dev`. Limit the Deploy dev workflow ref to `main` and review the separate branch or PR it will deploy. Reject any Terraform job asking to use `dev` or `prod`. Cancel stale approvals and runs of the old workflow.
+2. **Reconcile bootstrap.** From reviewed code, the owner checks the [bootstrap adoption steps](../infra/bootstrap/README.md#existing-installations) and reviews a private bootstrap plan. Confirm the deployment identities and command-registration grants stay intact, their two state grants go away, and only the plan identities receive state access. The owner applies bootstrap by hand. No env stack apply or secret changes are needed.
+3. **Verify both sides.** For each environment compare its three effective `ARM_*` variables with bootstrap outputs, including repository or organisation fallbacks. Confirm the Azure issuer, audience, exact immutable repository and environment subject, and all effective role assignments including inherited ones. Check for extra credentials, cross-environment grants or secret access on a plan identity. Stop on any mismatch. Confirm a stack PR runs validation with no environment prompt.
+4. **Enable and smoke-test.** Set repository variable `TF_PLANS_ENABLED=true`. Run **Actions → Terraform → Run workflow** on reviewed `main`. Check the exact SHA and workflow before approving each plan separately, dev first. Confirm the job succeeds and releases its state lease. A manual run on a different ref must stop at validation. Record pass/fail privately without account identifiers or Terraform output.
+
+**Rollback.** Unset the switch, reject pending approvals and let any running plan release its lease. For suspected misuse, revoke the affected plan federation immediately and review Azure activity. The owner can remove the plan grants and identities through a reviewed bootstrap change. Keep validation, deployment protections and the removal of deployment state access in place. Use local maintainer plans until the issue is fixed. Never restore the old PR plan jobs.
+
+### Reading a Terraform check
+
+GitHub checks `terraform.example.tfvars` against existing state with `-refresh=false` and provider registration disabled. A pass means Terraform could construct a plan. It says nothing about drift or whether changes are safe to apply. Fake settings and `write_secrets=false` can imply removals. For a real change, a maintainer runs `just tf-plan dev` or `just tf-plan prod` privately with the real local settings and refresh enabled. Only maintainers apply. Coding agents must never apply prod.
+
+State contains the Azure Files account key. Keep state, plans, debug logs and errors out of GitHub logs, artifacts and comments. On a lock timeout, check for another plan or apply and wait for it to finish. Never disable locking. Have the owner investigate a stale lease before attempting recovery.
 
 ## Azure Container App (`dev`)
 
@@ -595,7 +610,7 @@ The tools that take `dev` or `prod` and load Pixel's config (`just register`, `j
 - **`dev` from a branch or PR** ([ADR 0018](adr/0018-deploy-dev-workflow.md)): GitHub → Actions → **Deploy dev** → Run workflow with a PR number (`123`), branch or SHA, or `just deploy-remote dev 123` (empty: your current branch, which must be pushed). It resolves the commit (refuses PRs from forks: push the branch here first), runs `just check` on it, publishes `:<sha>` and `:dev`, rolls `pixel-dev` in Environment `dev` (min=max=1, refuses unless the app has `PIXEL_ENV=dev`), registers dev slash commands from the running app's settings, and creates a Sentry release in environment `dev`. No version, tag or Terraform apply. It replaces whatever `pixel-dev` was running, including a laptop deploy, so say so in the team chat first. Runs queue. The register job fails closed until a maintainer sets `github_register_principal_id` in `infra/envs/dev` to `pixel-github-dev`'s principal ID and applies; then **Re-run failed jobs**, or `just register dev`.
 - **`prod`:** not on merge. `just deploy prod` refuses. A maintainer runs **Actions → Release → Run workflow** on `main` ([`.github/workflows/release.yml`](../.github/workflows/release.yml)). That runs `just check` on the `main` commit (if it fails, nothing is tagged, published or deployed), cuts Unreleased, tags `vX.Y.Z`, opens a GitHub Release, publishes `:<sha>` / `:vX.Y.Z` / `:main`, uploads Sentry source maps, publishes the docs site, then GitHub Environment `prod` (reviewers, branch `main`) rolls `pixel-prod` to **that same digest**. No Terraform apply. Fails closed without `ARM_*` or if `pixel-prod` does not exist yet. Never copy `pixel-dev-kv` or the Mini local Discord token into prod. After the roll, a second Environment `prod` approval runs **Register prod slash commands**: it reads the app ID, guild ID and `discord-token` reference from `pixel-prod` itself, refuses unless `PIXEL_ENV=prod`, and runs `just register-ci prod` (example access lists, throwaway data dir). It fails closed until `github_register_principal_id` is applied in `infra/envs/prod` ([ADR 0014](adr/0014-release-registers-commands.md)); then **Re-run failed jobs**, or `just register prod` with `.env.prod`. Merges to `main` ([`.github/workflows/cd.yml`](../.github/workflows/cd.yml)) publish the merge SHA and `:main` and upload Sentry maps when image paths changed; they do not log in to Azure. CD runs queue rather than cancel each other. If a SHA is missing from GHCR (a docs-only merge can replace a CD run that had not started yet), re-run CD on that commit or merge again.
 - GHCR: CI uses `GITHUB_TOKEN` (`packages: write` on the publish job only). Local uses `gh`. The package is **public** (no secrets in the image) so Azure can pull.
-- Prod Azure login is GitHub Environment OIDC (`ARM_*` variables on Environment `prod`). `dev` uses local `az`. Terraform plan on PRs uses Environment `dev` / `prod` `ARM_*` and fails closed if they are missing.
+- Release and Deploy dev use their own environment OIDC identities. [Terraform checks](#terraform-plan-migration) use separate identities. PR validation needs neither.
 - Neither path applies Terraform. After first create, **dev** apply **ignores** the Pixel container image, so `just tf-apply dev` cannot silently replace the SHA `just deploy dev` pinned. Prod apply sets `container_image`; a later Release roll moves it again. Dev rollback is `az`, not a tfvars bump.
 - Rollback: `az containerapp update -g pixel-dev -n pixel-dev --image ghcr.io/pixelbar/pixel:<previous-sha>` (same for `pixel-prod` with a previous SHA or `:vX.Y.Z`). Confirm one replica: `az containerapp replica list -g pixel-dev -n pixel-dev -o table`. After a rollback that changes commands, `just register dev` or `just register prod` so Discord matches.
 - If `pixel-dev` is up, do not start the Mini bot (`just dev`) on the same Pixel Dev token.
@@ -605,15 +620,15 @@ The tools that take `dev` or `prod` and load Pixel's config (`just register`, `j
 
 What GitHub runs. The same diagrams live in [`architecture.md`](architecture.md#ci-and-cd-pipelines). Job inputs: [`.github/path-filters.yml`](../.github/path-filters.yml).
 
-Each expensive job runs only when a path in its list in [`.github/path-filters.yml`](../.github/path-filters.yml) changed. A first "What changed" job runs [`dorny/paths-filter`](https://github.com/dorny/paths-filter) (`some-with-excludes`). Markdown-only changes skip `just check`, Docker and GHCR. A skipped job never starts and GitHub shows it as passed. If the filter job fails, the expensive jobs still run (fail closed).
+On pushes and PRs, each expensive job runs only when a path in its list in [`.github/path-filters.yml`](../.github/path-filters.yml) changed. A first "What changed" job runs [`dorny/paths-filter`](https://github.com/dorny/paths-filter) (`some-with-excludes`). Markdown-only changes skip `just check`, Docker and GHCR. A skipped job never starts and GitHub shows it as passed. If the filter job fails, checks still run and Terraform plans are blocked.
 
-**Check** (`just check` + `just build`): `src/`, `scripts/`, `content/` (including `content/info/`), `config/`, root `*.ts` and `*.json` (`package.json`, tsconfigs, `biome.json`, `vitest.config.ts`), lockfile, `.nvmrc`, `.gitignore`, `justfile`, Dockerfile, `.github/workflows/**`, `.github/path-filters.yml`, plus the files the secrets manifest test reads: `infra/secrets.manifest.yaml`, `infra/modules/pixel/*.tf`, `infra/envs/*/*.tf`, `.env.example`, `docs/runbook.md`, `docs/architecture.md`, `docs/infra.md`.
+**Check** (`just check` + `just build`): `src/`, `scripts/`, `content/` (including `content/info/`), `config/`, root `*.ts` and `*.json` (`package.json`, tsconfigs, `biome.json`, `vitest.config.ts`), lockfile, `.nvmrc`, `.gitignore`, `justfile`, Dockerfile, `.github/workflows/**`, `.github/path-filters.yml`, plus the files checked by the Terraform and manifest tests, including `infra/bootstrap/*.tf`, `infra/secrets.manifest.yaml`, `infra/modules/pixel/*.tf`, `infra/envs/*/*.tf`, `.env.example`, `docs/runbook.md`, `docs/architecture.md`, `docs/infra.md`.
 
 **Image** (Docker smoke on PRs and `main`; GHCR + Sentry on `main`): what the Dockerfile copies: `src/` without `src/testing/` (tests live in `tests/` and are not copied), `content/`, lockfile / `package.json`, `tsconfig.json`, `tsconfig.build.json`, Dockerfile, `.dockerignore`, plus `ci.yml`, `cd.yml` and the filter file.
 
 **Docs** (`docs/`, root `package.json` / lockfile, `biome.json`, `.gitignore`, `.nvmrc`, `justfile`, `docs.yml`, the filter file): Biome lint + VitePress build. Not app CI.
 
-**Always on PRs:** the changelog gate (no `pnpm install`). **Terraform:** the workflow starts when `infra/`, that workflow, the `justfile` or the filter file change; Azure plans run only when Terraform files under `infra/` changed (markdown does not), and otherwise never start (so never wait on an Environment).
+**Always on PRs:** the changelog gate (no `pnpm install`). **Terraform** starts for changes under `infra/`, the workflow, `justfile` or the filter file. Markdown alone under `infra/` skips validation. PRs can only run backend-free checks. After [setup](#terraform-plan-migration), pushes to protected `main` need a successful `stack` match (non-Markdown under `infra/`) to request plans. Manual runs skip path matching and always validate. Both paths require successful jobs and separate environment approvals for plans.
 
 **Forcing a rerun:** change a file in the list, or empty-commit one. Re-running the workflow with the same paths still skips the jobs that did not match.
 
@@ -626,13 +641,10 @@ flowchart TD
   pr --> docs{"docs paths?"}
   docs -->|yes| site[Biome + docs site build]
   docs -->|no| nodocs[Docs workflow off]
-  pr --> tf{"infra/, justfile or terraform.yml?"}
-  tf -->|yes| tffilter{"terraform paths, not infra markdown?"}
-  tffilter -->|yes| tfval[just tf-validate]
-  tfval --> tffiles{"infra Terraform files?"}
-  tffiles -->|yes| azplan[Azure plan via Environment OIDC]
-  tffiles -->|no| noaz[Plan jobs never start]
-  tffilter -->|no| notfrun[Skip validate and plans]
+  pr --> tf{"infra/, justfile, terraform.yml or filter file?"}
+  tf -->|yes| tffilter{"Terraform paths matched or filter failed?"}
+  tffilter -->|yes| tfval["just tf-validate<br/>No backend, environment or OIDC"]
+  tffilter -->|no| notfrun[Skip validation]
   tf -->|no| notf[Terraform workflow off]
   pr --> checkp{"check paths?"}
   checkp -->|yes| check["just check + just build"]
@@ -647,7 +659,13 @@ Merge to `main`:
 ```mermaid
 flowchart TD
   main[Push to main]
-  main --> ci[Same path filters as PRs]
+  main --> ci[Same path filters and validation as PRs]
+  ci -->|stack matched and filter succeeded| gate
+  manual[Manual Terraform run] --> validate[Always validate] --> gate
+  gate{"Protected main, plans enabled,<br/>changes and validation jobs passed?"}
+  gate -->|no| skip[No Azure plan]
+  gate -->|yes| review[Separate dev-plan and prod-plan approvals]
+  review --> oidc["Plan OIDC per environment<br/>Locked example check, no refresh or apply"]
   main --> queue[CD runs queue, never cancel]
   queue --> imagep{"image paths in this push?"}
   imagep -->|yes| pub["CD: GHCR SHA and :main"]

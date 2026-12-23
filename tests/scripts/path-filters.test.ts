@@ -109,6 +109,7 @@ describe(FILTERS, () => {
 			".github/workflows/cd.yml",
 			"Dockerfile",
 			"justfile",
+			"infra/bootstrap/identity.tf",
 			"config/admins.example.yaml",
 			"content/info/visiting.md",
 			".github/path-filters.yml",
