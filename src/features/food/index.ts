@@ -228,6 +228,28 @@ function encodeConfirmToken(option: { kind: ClearKind; id: string; version?: str
 	return option.kind === "stock" && option.version ? `${key}@${option.version}` : key;
 }
 
+/** Short hash of the list an empty confirmation was shown for. */
+function listSnapshot(kind: "wishlist" | "stock", lines: readonly string[]): string {
+	const digest = createHash("sha256")
+		.update(`${kind}\n${[...lines].sort().join("\n")}`, "utf8")
+		.digest("base64url");
+	return digest.slice(0, CLEAR_KEY_LEN);
+}
+
+function wishlistSnapshot(items: readonly WishlistItem[]): string {
+	return listSnapshot(
+		"wishlist",
+		items.map((item) => item.id),
+	);
+}
+
+function outOfStockSnapshot(items: readonly OutOfStockItem[]): string {
+	return listSnapshot(
+		"stock",
+		items.map((item) => `${normalizeItemName(item.name)}@${item.reportedAt.getTime()}`),
+	);
+}
+
 function parsePickKeys(raw: string): string[] {
 	const trimmed = raw.trim();
 	if (!trimmed) return [];
@@ -376,6 +398,13 @@ const pageArg: CommandOption = {
 	name: "page",
 	description: "Which page",
 	type: "integer",
+};
+
+const snapshotArg: CommandOption = {
+	name: "snapshot",
+	description: "List snapshot this confirmation was shown for",
+	type: "string",
+	required: true,
 };
 
 export function createFoodFeature(deps: FoodDeps): Feature {
@@ -1101,56 +1130,74 @@ export function createFoodFeature(deps: FoodDeps): Feature {
 		};
 	}
 
-	function emptyWishlistConfirmPanel(principal: Principal): Reply {
+	function emptyWishlistConfirmPanel(principal: Principal, notice?: string): Reply {
 		if (!isAdmin(principal)) {
 			throw new UserFacingError("Only admins can empty the wishlist.");
 		}
 
-		const count = deps.wishlist.wishlist().length;
+		const items = deps.wishlist.wishlist();
+		const count = items.length;
 		if (count === 0) {
-			return adminWishlistPanel(principal, "The wishlist is already empty.");
+			return adminWishlistPanel(principal, notice ?? "The wishlist is already empty.");
 		}
 
 		return {
 			embeds: [
 				{
 					title: "🛒 Empty wishlist",
-					description: `This will remove all ${count} item${count === 1 ? "" : "s"} from the wishlist. **This cannot be undone.**`,
+					description: [
+						...(notice ? [notice, ""] : []),
+						`This will remove all ${count} item${count === 1 ? "" : "s"} from the wishlist. **This cannot be undone.**`,
+					].join("\n"),
 					accent: "negative",
 				},
 			],
 			private: true,
 			controls: [
 				[
-					button("Yes, empty the wishlist", ACTIONS.emptyWishlist, {}, "danger"),
+					button(
+						"Yes, empty the wishlist",
+						ACTIONS.emptyWishlist,
+						{ snapshot: wishlistSnapshot(items) },
+						"danger",
+					),
 					button("Cancel", ACTIONS.adminWishlist),
 				],
 			],
 		};
 	}
 
-	function emptyOutOfStockConfirmPanel(principal: Principal): Reply {
+	function emptyOutOfStockConfirmPanel(principal: Principal, notice?: string): Reply {
 		if (!isAdmin(principal)) {
 			throw new UserFacingError("Only admins can empty the out-of-stock list.");
 		}
 
-		const count = deps.wishlist.outOfStock().length;
+		const items = deps.wishlist.outOfStock();
+		const count = items.length;
 		if (count === 0) {
-			return adminOutOfStockPanel(principal, "The out-of-stock list is already empty.");
+			return adminOutOfStockPanel(principal, notice ?? "The out-of-stock list is already empty.");
 		}
 
 		return {
 			embeds: [
 				{
 					title: "🛒 Empty out-of-stock list",
-					description: `This will remove all ${count} item${count === 1 ? "" : "s"} from the out-of-stock list. **This cannot be undone.**`,
+					description: [
+						...(notice ? [notice, ""] : []),
+						`This will remove all ${count} item${count === 1 ? "" : "s"} from the out-of-stock list. **This cannot be undone.**`,
+					].join("\n"),
 					accent: "negative",
 				},
 			],
 			private: true,
 			controls: [
 				[
-					button("Yes, empty out-of-stock", ACTIONS.emptyOutOfStock, {}, "danger"),
+					button(
+						"Yes, empty out-of-stock",
+						ACTIONS.emptyOutOfStock,
+						{ snapshot: outOfStockSnapshot(items) },
+						"danger",
+					),
 					button("Cancel", ACTIONS.adminOutOfStock),
 				],
 			],
@@ -1664,12 +1711,22 @@ export function createFoodFeature(deps: FoodDeps): Feature {
 			reply: emptyWishlistConfirmPanel(ctx.principal),
 		})),
 
-		action(ACTIONS.emptyWishlist, [], async (ctx) => {
+		action(ACTIONS.emptyWishlist, [snapshotArg], async (ctx) => {
 			if (!isAdmin(ctx.principal)) {
 				throw new UserFacingError("Only admins can empty the wishlist.");
 			}
 
 			usable();
+			const snapshot = String(ctx.args.snapshot || "");
+			if (snapshot !== wishlistSnapshot(deps.wishlist.wishlist())) {
+				return {
+					reply: emptyWishlistConfirmPanel(
+						ctx.principal,
+						"The wishlist changed. Confirm emptying it again.",
+					),
+				};
+			}
+
 			const count = deps.wishlist.wishlist().length;
 			const emptied = deps.wishlist.emptyWishlist();
 
@@ -1715,12 +1772,22 @@ export function createFoodFeature(deps: FoodDeps): Feature {
 			reply: emptyOutOfStockConfirmPanel(ctx.principal),
 		})),
 
-		action(ACTIONS.emptyOutOfStock, [], async (ctx) => {
+		action(ACTIONS.emptyOutOfStock, [snapshotArg], async (ctx) => {
 			if (!isAdmin(ctx.principal)) {
 				throw new UserFacingError("Only admins can empty the out-of-stock list.");
 			}
 
 			usable();
+			const snapshot = String(ctx.args.snapshot || "");
+			if (snapshot !== outOfStockSnapshot(deps.wishlist.outOfStock())) {
+				return {
+					reply: emptyOutOfStockConfirmPanel(
+						ctx.principal,
+						"The out-of-stock list changed. Confirm emptying it again.",
+					),
+				};
+			}
+
 			const count = deps.wishlist.outOfStock().length;
 			const emptied = deps.wishlist.emptyOutOfStock();
 

@@ -90,6 +90,13 @@ const confirmTokens = async (
 	if (!yes) throw new Error("no confirm button");
 	return { reply, items: String(yes.call.args?.items ?? "") };
 };
+const emptySnapshot = (reply: Reply, label: string) => {
+	const yes = controlsOf(reply).find(
+		(c): c is Extract<Control, { kind: "button" }> => c.kind === "button" && c.label === label,
+	);
+	if (!yes) throw new Error(`no confirm button ${label}`);
+	return { snapshot: String(yes.call.args?.snapshot ?? "") };
+};
 
 describe("/food", () => {
 	it("declares the capability", () => {
@@ -1042,7 +1049,11 @@ describe("pick panels and edge cases", () => {
 			expect(main(confirm.reply)).toContain("remove all 2 items");
 			expect(main(confirm.reply)).toContain("cannot be undone");
 
-			const result = await act("food.empty-wishlist", {}, admin);
+			const result = await act(
+				"food.empty-wishlist",
+				emptySnapshot(confirm.reply, "Yes, empty the wishlist"),
+				admin,
+			);
 			if (!("reply" in result)) throw new Error("Expected reply");
 			expect(main(result.reply)).toContain("Emptied the wishlist");
 			expect(wishlist.wishlist()).toHaveLength(0);
@@ -1051,7 +1062,13 @@ describe("pick panels and edge cases", () => {
 		it("posts an alert when an admin empties the wishlist", async () => {
 			const { act, wishlist, poster } = setup({ alertChannelId: "123456789" });
 			wishlist.request("Club-Mate", { ref: actorRef(alice), name: "Alice" });
-			await act("food.empty-wishlist", {}, admin);
+			const confirm = await act("food.empty-wishlist-confirm", {}, admin);
+			if (!("reply" in confirm)) throw new Error("Expected reply");
+			await act(
+				"food.empty-wishlist",
+				emptySnapshot(confirm.reply, "Yes, empty the wishlist"),
+				admin,
+			);
 
 			expect(poster.post).toHaveBeenCalledExactlyOnceWith("123456789", {
 				kind: "message",
@@ -1075,7 +1092,11 @@ describe("pick panels and edge cases", () => {
 			if (!("reply" in confirm)) throw new Error("Expected reply");
 			expect(main(confirm.reply)).toContain("remove all 2 items");
 
-			const result = await act("food.empty-out-of-stock", {}, admin);
+			const result = await act(
+				"food.empty-out-of-stock",
+				emptySnapshot(confirm.reply, "Yes, empty out-of-stock"),
+				admin,
+			);
 			if (!("reply" in result)) throw new Error("Expected reply");
 			expect(main(result.reply)).toContain("Emptied the out-of-stock list");
 			expect(wishlist.outOfStock()).toHaveLength(0);
@@ -1084,7 +1105,13 @@ describe("pick panels and edge cases", () => {
 		it("posts an alert when an admin empties the out-of-stock list", async () => {
 			const { act, wishlist, poster } = setup({ alertChannelId: "123456789" });
 			wishlist.reportOutOfStock("Club-Mate", { ref: actorRef(alice), name: "Alice" }, NOW);
-			await act("food.empty-out-of-stock", {}, admin);
+			const confirm = await act("food.empty-out-of-stock-confirm", {}, admin);
+			if (!("reply" in confirm)) throw new Error("Expected reply");
+			await act(
+				"food.empty-out-of-stock",
+				emptySnapshot(confirm.reply, "Yes, empty out-of-stock"),
+				admin,
+			);
 
 			expect(poster.post).toHaveBeenCalledExactlyOnceWith("123456789", {
 				kind: "message",
@@ -1097,6 +1124,65 @@ describe("pick panels and edge cases", () => {
 			await expect(async () => await act("food.empty-out-of-stock", {}, alice)).rejects.toThrow(
 				"Only admins",
 			);
+		});
+
+		it("keeps a new wishlist item when empty is clicked again while the alert is posting", async () => {
+			const { act, wishlist, poster } = setup({ alertChannelId: "123456789" });
+			wishlist.request("Club-Mate", { ref: actorRef(alice), name: "Alice" });
+			const confirm = await act("food.empty-wishlist-confirm", {}, admin);
+			if (!("reply" in confirm)) throw new Error("Expected reply");
+			const args = emptySnapshot(confirm.reply, "Yes, empty the wishlist");
+
+			let release: (() => void) | undefined;
+			poster.post.mockImplementationOnce(
+				() =>
+					new Promise((resolve) => {
+						release = () => resolve({ url: "http://example.com/msg/1", messageId: "1" });
+					}),
+			);
+
+			const first = act("food.empty-wishlist", args, admin);
+			await vi.waitFor(() => expect(poster.post).toHaveBeenCalledTimes(1));
+			wishlist.request("Coffee", { ref: actorRef(bob), name: "Bob" });
+
+			const second = await act("food.empty-wishlist", args, admin);
+			if (!("reply" in second)) throw new Error("Expected reply");
+			expect(main(second.reply)).toContain("wishlist changed");
+			expect(wishlist.find("Coffee")).toBeDefined();
+
+			release?.();
+			await first;
+			expect(wishlist.find("Coffee")).toBeDefined();
+			expect(wishlist.find("Club-Mate")).toBeUndefined();
+		});
+
+		it("keeps a new out-of-stock report when empty is clicked again while the alert is posting", async () => {
+			const { act, wishlist, poster } = setup({ alertChannelId: "123456789" });
+			wishlist.reportOutOfStock("Club-Mate", { ref: actorRef(alice), name: "Alice" }, NOW);
+			const confirm = await act("food.empty-out-of-stock-confirm", {}, admin);
+			if (!("reply" in confirm)) throw new Error("Expected reply");
+			const args = emptySnapshot(confirm.reply, "Yes, empty out-of-stock");
+
+			let release: (() => void) | undefined;
+			poster.post.mockImplementationOnce(
+				() =>
+					new Promise((resolve) => {
+						release = () => resolve({ url: "http://example.com/msg/1", messageId: "1" });
+					}),
+			);
+
+			const first = act("food.empty-out-of-stock", args, admin);
+			await vi.waitFor(() => expect(poster.post).toHaveBeenCalledTimes(1));
+			wishlist.reportOutOfStock("Coffee", { ref: actorRef(bob), name: "Bob" }, NOW);
+
+			const second = await act("food.empty-out-of-stock", args, admin);
+			if (!("reply" in second)) throw new Error("Expected reply");
+			expect(main(second.reply)).toContain("out-of-stock list changed");
+			expect(wishlist.outOfStock().some((item) => item.name === "Coffee")).toBe(true);
+
+			release?.();
+			await first;
+			expect(wishlist.outOfStock().map((item) => item.name)).toEqual(["Coffee"]);
 		});
 	});
 
