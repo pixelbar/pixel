@@ -30,3 +30,17 @@ A process can die between a remote side effect and recording the result. A sched
 ## Verification
 
 The shared-directory test in `tests/worker.test.ts` runs the real dispatcher, scheduler, role sync and queue reader with fake integrations. It holds a post in flight during shutdown, verifies the successor reads its completion and checks status order and a single doorbell accept. Separate tests cover failed claims, lost ownership, rollback and physical actions.
+
+On 2026-12-23 we tested the built image `8283543` on Azure dev. Stopping the previous unguarded version, confirming zero replicas, changing the image and starting the app took 56.589 seconds from shutdown to service, including operator and control plane time.
+
+We then rolled the same image three times with distinct revision suffixes. These are application timestamps in UTC. The pause runs from the old worker's `shutdown` until the new worker's `instance.serving`.
+
+| Revision suffix | Shutdown | Disconnected | Claimed | Serving | Pause |
+| --- | --- | --- | --- | --- | --- |
+| handover-170837 | 17:10:02.177 | 17:10:02.670 | 17:10:26.762 | 17:10:28.717 | 26.540 s |
+| handover-171053 | 17:12:09.196 | 17:12:09.768 | 17:12:13.725 | 17:12:16.135 | 6.939 s |
+| handover-171236 | 17:13:56.151 | 17:13:56.704 | 17:14:25.647 | 17:14:27.855 | 31.704 s |
+
+Each successor waited, claimed after disconnect and then connected to Discord. Most of the pause was between disconnect and claim. The logs showed no lost locks or duplicate acknowledgement errors. There were no live commands during the rolls and role sync was off in dev. The single-reply and role-write checks used fake integrations. Repeat with someone issuing `/ping` in the test guild to verify the user experience.
+
+A pause of this size is acceptable for planned dev updates given the risk of duplicate physical actions. Commands during the gap can time out. Pick a quiet window away from expected arrivals, doorbell calls and scheduled posts. These measurements do not bound future pauses.

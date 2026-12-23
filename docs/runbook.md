@@ -109,7 +109,7 @@ docker run -d --name pixel \
   -p 8080:8080 pixel:local
 ```
 
-Mount the **config directory writable**: `members.yaml` is changed by admin commands (written to a temp file next to it, then renamed, with the previous copy kept as `members.yaml.bak`). `data/` holds state and the log files. **`data/schedules.yaml` and the three `data/parking-*.yaml` files are not safe to delete** (the scheduled posts, and the parking spots, today's opening times and who is parked). Nor is `data/attendance.yaml` while an attendance poll is open (its votes). The rest of `data/` is. See [`architecture.md`](architecture.md) for every setting.
+Mount the **config directory writable**: `members.yaml` is changed by admin commands (written to a temp file next to it, then renamed, with the previous copy kept as `members.yaml.bak`). `data/` holds state and the log files. **`data/schedules.yaml` and the three `data/parking-*.yaml` files are not safe to delete** (the scheduled posts, and the parking spots, today's opening times and who is parked). Nor is `data/attendance.yaml` while an attendance poll is open (its votes). Never remove `data/instance.lock` while a worker may be running. See [single-instance handover](#single-instance-handover). See [`architecture.md`](architecture.md) for every setting.
 
 Only ever run one copy. Before starting one: `docker ps`, and check nobody else has Pixel running with the same token.
 
@@ -850,7 +850,7 @@ Pixel has no database. Message content and command arguments are never logged, e
 
 **Before starting Pixel from a restored share**, check `data/home-switches.state` against the latest known door setting. A backup can predate an emergency stop. If unsure, move the file aside and follow [door control recovery](#door-control-after-deployment-or-restart).
 
-**What to back up:** `config/admins.yaml`, `config/members.yaml` (it changes at runtime, so it needs regular snapshots; `members.yaml.bak` is only the previous copy), `config/home-assistant/devices.yaml`, and the values of the secrets. `data/schedules.yaml` (the scheduled posts), `data/attendance.yaml` (the votes on open attendance polls) and `data/parking-spots.yaml` (the parking spots and settings). Not needed: the rest of `data/` (state and logs, safe to delete; don't back up `openr-session.json`, which is a door credential: after a restore an admin logs in to OpenR again), a leftover `inventory.yaml`, `dist/` and `node_modules/`. The code is in git, and `content/` (the `/info` topics) is in the image.
+**What to back up:** `config/admins.yaml`, `config/members.yaml` (it changes at runtime, so it needs regular snapshots; `members.yaml.bak` is only the previous copy), `config/home-assistant/devices.yaml`, and the values of the secrets. `data/schedules.yaml` (the scheduled posts), `data/attendance.yaml` (the votes on open attendance polls) and `data/parking-spots.yaml` (the parking spots and settings). Exclude `data/instance.lock` from manual backups. After a full share restore, [check for a stale lock](#single-instance-handover) before starting Pixel. Exclude `openr-session.json` too. It holds a door credential and an admin can log in to OpenR again. Skip logs, a leftover `inventory.yaml`, `dist/` and `node_modules/`. The code is in git, and `content/` (the `/info` topics) is in the image.
 
 **Rebuild from scratch (today):**
 
