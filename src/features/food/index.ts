@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { actorLogFields, actorRef, type Principal } from "../../core/access.ts";
 import type { CapabilityDefinition } from "../../core/capabilities.ts";
 import type { ChannelPosts } from "../../core/channel-posts.ts";
@@ -79,12 +80,17 @@ const ACTIONS = {
 
 /** Select values for the member clear multi-select (comma-safe; see docs/discord-components.md). */
 type ClearKind = "wishlist" | "stock";
-type ClearSelection = { readonly kind: ClearKind; readonly id: string };
+/** A short key from the picker, optionally bound to a stock report version on confirm. */
+type ClearSelection = { readonly key: string; readonly version?: string };
 
-const CLEAR_PREFIX = {
-	wishlist: "wishlist:",
-	stock: "stock:",
-} as const;
+const CLEAR_KEY_LEN = 16;
+const PICK_KEY = /^[ws][A-Za-z0-9_-]{16}$/;
+const CONFIRM_TOKEN = /^([ws][A-Za-z0-9_-]{16})(?:@(\d+))?$/;
+
+/** Discord embed description, message total, and embed count. */
+const EMBED_DESCRIPTION_LIMIT = 4096;
+const EMBED_TOTAL_LIMIT = 6000;
+const MAX_EMBEDS = 10;
 
 export type FoodDeps = {
 	wishlist: FoodWishlistStore;
@@ -211,34 +217,86 @@ function outOfStockOption(item: OutOfStockItem): ChoiceOption {
 	};
 }
 
-function encodeClearValue(kind: ClearKind, id: string): string {
-	return `${CLEAR_PREFIX[kind]}${id}`;
+/** Short, comma-free select value that looks the full item id back up. */
+function clearKey(kind: ClearKind, id: string): string {
+	const digest = createHash("sha256").update(`${kind}\n${id}`, "utf8").digest("base64url");
+	return `${kind === "wishlist" ? "w" : "s"}${digest.slice(0, CLEAR_KEY_LEN)}`;
 }
 
-/** Multi-select values are joined with ", ", so the id itself must not contain a comma. */
-function canEncodeClear(kind: ClearKind, id: string): boolean {
-	if (id.includes(",")) return false;
-	return encodeClearValue(kind, id).length <= MAX_ITEM_NAME;
+function encodeConfirmToken(option: { kind: ClearKind; id: string; version?: string }): string {
+	const key = clearKey(option.kind, option.id);
+	return option.kind === "stock" && option.version ? `${key}@${option.version}` : key;
 }
 
-function parseClearSelection(raw: string): ClearSelection[] {
+function parsePickKeys(raw: string): string[] {
+	const trimmed = raw.trim();
+	if (!trimmed) return [];
+	const out: string[] = [];
+	for (const part of trimmed.split(", ")) {
+		if (PICK_KEY.test(part)) out.push(part);
+	}
+	return out;
+}
+
+function parseConfirmTokens(raw: string): ClearSelection[] {
 	const trimmed = raw.trim();
 	if (!trimmed) return [];
 	const out: ClearSelection[] = [];
 	for (const part of trimmed.split(", ")) {
-		if (part.startsWith(CLEAR_PREFIX.wishlist)) {
-			const id = part.slice(CLEAR_PREFIX.wishlist.length);
-			if (!id || id.includes(",")) continue;
-			out.push({ kind: "wishlist", id });
-			continue;
-		}
-		if (part.startsWith(CLEAR_PREFIX.stock)) {
-			const id = part.slice(CLEAR_PREFIX.stock.length);
-			if (!id || id.includes(",")) continue;
-			out.push({ kind: "stock", id });
-		}
+		const match = CONFIRM_TOKEN.exec(part);
+		if (!match?.[1]) continue;
+		const key = match[1];
+		const version = match[2];
+		if (key.startsWith("s") && version === undefined) continue;
+		if (key.startsWith("w") && version !== undefined) continue;
+		out.push(version === undefined ? { key } : { key, version });
 	}
 	return out;
+}
+
+function confirmEmbeds(
+	count: number,
+	lines: readonly string[],
+	skipped: boolean,
+): Embed[] | undefined {
+	const blocks = [
+		`Clear ${count} item${count === 1 ? "" : "s"}?`,
+		"",
+		...lines,
+		...(skipped ? ["", "Some choices were skipped because they're no longer yours to clear."] : []),
+	];
+	const embeds: Embed[] = [];
+	let current: string[] = [];
+	let currentLen = 0;
+
+	const flush = () => {
+		if (current.length === 0) return;
+		embeds.push({
+			title: embeds.length === 0 ? "🛒 Confirm clear" : "🛒 Confirm clear (continued)",
+			description: current.join("\n"),
+			accent: "warning",
+		});
+		current = [];
+		currentLen = 0;
+	};
+
+	for (const line of blocks) {
+		if (line.length > EMBED_DESCRIPTION_LIMIT) return undefined;
+		const add = (current.length === 0 ? 0 : 1) + line.length;
+		if (current.length > 0 && currentLen + add > EMBED_DESCRIPTION_LIMIT) flush();
+		if (embeds.length >= MAX_EMBEDS) return undefined;
+		current.push(line);
+		currentLen += add;
+	}
+	flush();
+
+	const total = embeds.reduce(
+		(sum, embed) => sum + embed.title.length + (embed.description?.length ?? 0),
+		0,
+	);
+	if (embeds.length === 0 || embeds.length > MAX_EMBEDS || total > EMBED_TOTAL_LIMIT)
+		return undefined;
+	return embeds;
 }
 
 function pageSlice<T>(
@@ -567,9 +625,7 @@ export function createFoodFeature(deps: FoodDeps): Feature {
 				},
 			]);
 		}
-		const clearableMine = mine
-			.slice(0, PAGE_SIZE)
-			.filter((item) => canEncodeClear("wishlist", item.id));
+		const clearableMine = mine.slice(0, PAGE_SIZE);
 		if (clearableMine.length > 0) {
 			controls.push([
 				{
@@ -579,7 +635,7 @@ export function createFoodFeature(deps: FoodDeps): Feature {
 					arg: "items",
 					options: clearableMine.map((item) => ({
 						label: item.name.slice(0, 100),
-						value: encodeClearValue("wishlist", item.id),
+						value: clearKey("wishlist", item.id),
 						description: "Wishlist request",
 					})),
 				},
@@ -664,38 +720,48 @@ export function createFoodFeature(deps: FoodDeps): Feature {
 		};
 	}
 
-	type ClearOption = ClearSelection & { readonly name: string; readonly description: string };
+	type ClearOption = {
+		readonly kind: ClearKind;
+		readonly id: string;
+		readonly name: string;
+		readonly description: string;
+		readonly version?: string;
+	};
 
 	function myClearOptions(principal: Principal): ClearOption[] {
 		const ref = actorRef(principal);
-		const wishlist = selectableWishlist(
+		const wishlist = sortByName(
 			deps.wishlist.wishlist().filter((item) => item.requesters.some((r) => r.ref === ref)),
-		)
-			.filter((item) => canEncodeClear("wishlist", item.id))
-			.map((item) => ({
-				kind: "wishlist" as const,
-				id: item.id,
-				name: item.name,
-				description:
-					item.requesters.length === 1
-						? "Wishlist · removes the item (you're the last)"
-						: `Wishlist · ${item.requesters.length} requesters`,
-			}));
-		const stock = selectableOutOfStock(
+		).map((item) => ({
+			kind: "wishlist" as const,
+			id: item.id,
+			name: item.name,
+			description:
+				item.requesters.length === 1
+					? "Wishlist · removes the item (you're the last)"
+					: `Wishlist · ${item.requesters.length} requesters`,
+		}));
+		const stock = sortByName(
 			deps.wishlist.outOfStock().filter((item) => item.reportedBy.ref === ref),
-		)
-			.filter((item) => canEncodeClear("stock", normalizeItemName(item.name)))
-			.map((item) => ({
-				kind: "stock" as const,
-				id: normalizeItemName(item.name),
-				name: item.name,
-				description: "Out of stock report",
-			}));
+		).map((item) => ({
+			kind: "stock" as const,
+			id: normalizeItemName(item.name),
+			name: item.name,
+			description: "Out of stock report",
+			version: String(item.reportedAt.getTime()),
+		}));
 		return [...wishlist, ...stock].sort((a, b) => {
 			const byName = a.name.localeCompare(b.name, "en");
 			if (byName !== 0) return byName;
 			return a.kind.localeCompare(b.kind);
 		});
+	}
+
+	function lookupClearKey(principal: Principal, key: string): ClearOption | undefined {
+		const matches = myClearOptions(principal).filter(
+			(item) => clearKey(item.kind, item.id) === key,
+		);
+		return matches.length === 1 ? matches[0] : undefined;
 	}
 
 	function clearMinePickPanel(principal: Principal, page = 0, notice?: string): Reply {
@@ -721,7 +787,7 @@ export function createFoodFeature(deps: FoodDeps): Feature {
 					max: shown.length,
 					options: shown.map((item) => ({
 						label: item.name.slice(0, 100),
-						value: encodeClearValue(item.kind, item.id),
+						value: clearKey(item.kind, item.id),
 						description: item.description.slice(0, 100),
 					})),
 				},
@@ -751,54 +817,26 @@ export function createFoodFeature(deps: FoodDeps): Feature {
 		principal: Principal,
 		selection: ClearSelection,
 	): { ok: true; option: ClearOption } | { ok: false; label: string } {
-		const ref = actorRef(principal);
-		if (selection.kind === "wishlist") {
-			const existing = deps.wishlist.find(selection.id);
-			if (!existing?.requesters.some((r) => r.ref === ref)) {
-				return { ok: false, label: selection.id };
-			}
-			return {
-				ok: true,
-				option: {
-					kind: "wishlist",
-					id: existing.id,
-					name: existing.name,
-					description:
-						existing.requesters.length === 1
-							? "Wishlist · removes the item (you're the last)"
-							: `Wishlist · ${existing.requesters.length} requesters`,
-				},
-			};
+		const option = lookupClearKey(principal, selection.key);
+		if (!option) return { ok: false, label: "That item" };
+		if (option.kind === "stock" && selection.version !== option.version) {
+			return { ok: false, label: option.name };
 		}
-		const existing = deps.wishlist
-			.outOfStock()
-			.find((item) => normalizeItemName(item.name) === selection.id);
-		if (!existing || existing.reportedBy.ref !== ref) {
-			return { ok: false, label: selection.id };
-		}
-		return {
-			ok: true,
-			option: {
-				kind: "stock",
-				id: normalizeItemName(existing.name),
-				name: existing.name,
-				description: "Out of stock report",
-			},
-		};
+		return { ok: true, option };
 	}
 
 	function clearMineConfirmPanel(principal: Principal, rawItems: string): Reply {
-		const parsed = parseClearSelection(rawItems);
-		if (parsed.length === 0) {
+		const keys = parsePickKeys(rawItems);
+		if (keys.length === 0) {
 			return clearMinePickPanel(principal, 0, "⚠️ Please choose at least one item.");
 		}
 
 		const resolved: ClearOption[] = [];
 		const missing: string[] = [];
-		for (const selection of parsed) {
-			const result = resolveClearSelection(principal, selection);
-			if (result.ok) resolved.push(result.option);
-			else missing.push(result.label);
+		for (const key of keys) {
+			const option = lookupClearKey(principal, key);
+			if (option) resolved.push(option);
+			else missing.push(key);
 		}
 
 		if (resolved.length === 0) {
@@ -811,27 +849,22 @@ export function createFoodFeature(deps: FoodDeps): Feature {
 			);
 		}
 
-		const encoded = resolved.map((item) => encodeClearValue(item.kind, item.id)).join(", ");
+		const encoded = resolved.map((item) => encodeConfirmToken(item)).join(", ");
 		const lines = resolved.map((item) => {
 			const kind = item.kind === "wishlist" ? "wishlist request" : "out-of-stock report";
 			return `• **${escapeMarkdown(item.name)}** (${kind})`;
 		});
+		const embeds = confirmEmbeds(resolved.length, lines, missing.length > 0);
+		if (!embeds) {
+			return clearMinePickPanel(
+				principal,
+				0,
+				"⚠️ That selection is too long to show in full. Please choose fewer items.",
+			);
+		}
 
 		return {
-			embeds: [
-				{
-					title: "🛒 Confirm clear",
-					description: [
-						`Clear ${resolved.length} item${resolved.length === 1 ? "" : "s"}?`,
-						"",
-						...lines,
-						...(missing.length > 0
-							? ["", "Some choices were skipped because they're no longer yours to clear."]
-							: []),
-					].join("\n"),
-					accent: "warning",
-				},
-			],
+			embeds,
 			private: true,
 			controls: [
 				[
@@ -1354,7 +1387,7 @@ export function createFoodFeature(deps: FoodDeps): Feature {
 
 		action(ACTIONS.clearMineConfirm, [itemsArg], async (ctx) => {
 			const rawItems = String(ctx.args.items || "").trim();
-			const parsed = parseClearSelection(rawItems);
+			const parsed = parseConfirmTokens(rawItems);
 			if (parsed.length === 0) {
 				return {
 					reply: clearMinePickPanel(ctx.principal, 0, "⚠️ Please choose at least one item."),
@@ -1424,10 +1457,12 @@ export function createFoodFeature(deps: FoodDeps): Feature {
 
 			const alertChannelId = deps.alertChannelId?.();
 			if (deps.poster && alertChannelId && alerts.length > 0) {
+				let failed = false;
 				for (const text of alerts) {
 					try {
 						await deps.poster.post(alertChannelId, { kind: "message", text });
 					} catch {
+						failed = true;
 						ctx.logger.warn(
 							{
 								event: "food.clear_alert_failed",
@@ -1436,10 +1471,9 @@ export function createFoodFeature(deps: FoodDeps): Feature {
 							},
 							"could not post a food clear notification",
 						);
-						notices.push("Pixel couldn't post the channel notification.");
-						break;
 					}
 				}
+				if (failed) notices.push("Pixel couldn't post the channel notification.");
 			}
 
 			return { reply: await onPanel(ctx.principal, () => notices) };
