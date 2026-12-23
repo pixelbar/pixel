@@ -174,11 +174,6 @@ const envSchema = z
 		DISCORD_GUILD_ID: snowflake,
 		DISCORD_ANNOUNCEMENTS_CHANNEL_ID: optional(snowflake),
 		DISCORD_ANNOUNCE_BOT_CHANNEL_ID: optional(snowflake),
-		// Unset, empty, "off" or "none" turns closing-time posts off.
-		DISCORD_CLOSING_TIME_CHANNEL_ID: z.preprocess((v) => {
-			if (typeof v === "string" && /^(off|none)$/i.test(v.trim())) return undefined;
-			return v;
-		}, optional(snowflake)),
 		// Unset, empty, "off" or "none" turns parking activity posts off.
 		DISCORD_PARKING_CHANNEL_ID: z.preprocess((v) => {
 			if (typeof v === "string" && /^(off|none)$/i.test(v.trim())) return undefined;
@@ -189,7 +184,6 @@ const envSchema = z
 			if (typeof v === "string" && /^(off|none)$/i.test(v.trim())) return undefined;
 			return v;
 		}, optional(snowflake)),
-		PIXEL_CLOSING_TIME_FILE: optional(z.string().trim().min(1)),
 		// A role name, or its ID. Unset means that tier isn't mirrored to a Discord role.
 		DISCORD_ROLE_MEMBER: optional(z.string().trim().min(1).max(100)),
 		DISCORD_ROLE_FRIEND: optional(z.string().trim().min(1).max(100)),
@@ -227,6 +221,8 @@ const envSchema = z
 		// laptop, where the Azure CLI's login is used instead.
 		AZURE_CLIENT_ID: optional(z.uuid({ error: "must be a client ID (a UUID)" })),
 		// Unset → space.status. off / none / empty list turns toots off even with credentials.
+		// closing.time was removed with the closing-time feature: drop it so a leftover
+		// value doesn't fail startup.
 		MASTODON_ANNOUNCE_KINDS: z.preprocess((v) => {
 			if (typeof v !== "string") return v;
 			const trimmed = v.trim();
@@ -235,7 +231,7 @@ const envSchema = z
 			return trimmed
 				.split(",")
 				.map((part) => part.trim())
-				.filter((part) => part.length > 0);
+				.filter((part) => part.length > 0 && part !== "closing.time");
 		}, z.array(z.enum(ANNOUNCEMENT_KINDS)).optional()),
 	})
 	.refine((e) => (e.HOME_ASSISTANT_URL === undefined) === (e.HOME_ASSISTANT_TOKEN === undefined), {
@@ -360,8 +356,6 @@ export type Config = {
 			 * announcements channel. Undefined means off.
 			 */
 			botChannelId: string | undefined;
-			/** Closing-time reminder. Undefined means off. */
-			closingTimeChannelId: string | undefined;
 			/** Every parking change, for admins to watch. Undefined means off. */
 			parkingChannelId: string | undefined;
 			/** Legacy seed for the food alerts channel. */
@@ -420,11 +414,6 @@ export type Config = {
 	pixelPhone:
 		| { queueUrl: string; clientId: string | undefined; url: string; apiKey: string }
 		| undefined;
-	/**
-	 * Operator-authored closing-time body. Default `{dataDir}/closing-time.md`.
-	 * Missing or empty file → the built-in default. Not a secret.
-	 */
-	closingTimeFile: string;
 };
 
 export class ConfigError extends Error {
@@ -480,7 +469,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
 			announcementsChannelId: e.DISCORD_ANNOUNCEMENTS_CHANNEL_ID,
 			announce: {
 				botChannelId: e.DISCORD_ANNOUNCE_BOT_CHANNEL_ID ?? e.DISCORD_ANNOUNCEMENTS_CHANNEL_ID,
-				closingTimeChannelId: e.DISCORD_CLOSING_TIME_CHANNEL_ID,
 				parkingChannelId: e.DISCORD_PARKING_CHANNEL_ID,
 				foodAlertChannelId: e.DISCORD_FOOD_ALERT_CHANNEL_ID,
 			},
@@ -525,7 +513,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
 						apiKey: e.PIXEL_PHONE_API_KEY,
 					}
 				: undefined,
-		closingTimeFile: e.PIXEL_CLOSING_TIME_FILE ?? `${e.PIXEL_DATA_DIR}/closing-time.md`,
 	};
 }
 

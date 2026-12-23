@@ -33,7 +33,6 @@ import type { SpaceStateApi } from "../services/space-state-api.ts";
 import type { SpaceStatus } from "../services/space-status.ts";
 import type { Wiki } from "../services/wiki.ts";
 import { createAdminFeature } from "./admin/index.ts";
-import { createClosingTimeFeature } from "./closing-time/index.ts";
 import { createDoorbellFeature } from "./doorbell/index.ts";
 import { createEventsFeature } from "./events/index.ts";
 import { createFeedbackFeature } from "./feedback/index.ts";
@@ -111,8 +110,6 @@ export type FeatureDeps = {
 	/** The time zone times are shown in, e.g. "Europe/Amsterdam". */
 	timezone: string;
 	logger: Logger;
-	/** Closing-time posts: destination on/off, the persist file, and the message body. */
-	closingTime: { enabled: () => boolean; file: string; message: () => string };
 	/** Food wishlist (`data/food-wishlist.yaml`). */
 	foodWishlist: FoodWishlistStore;
 	/** Optional channel for out-of-stock alerts to admins. Returns undefined when off. */
@@ -144,13 +141,6 @@ export function buildFeatures(deps: FeatureDeps): Feature[] {
 		(deps.doorSystem && deps.openrGateDoor !== undefined
 			? openrGate({ doors: deps.doorSystem, gateDoor: deps.openrGateDoor, switches: deps.switches })
 			: notConnectedGate);
-	const closingTime = createClosingTimeFeature({
-		announcer: deps.announcer,
-		enabled: deps.closingTime.enabled,
-		message: deps.closingTime.message,
-		interpolator,
-		logger: deps.logger,
-	});
 	return [
 		createHelpFeature(),
 		createFishbotFeature(),
@@ -159,7 +149,6 @@ export function buildFeatures(deps: FeatureDeps): Feature[] {
 			spaceStatus: deps.spaceStatus,
 			announcer: deps.announcer,
 			logger: deps.logger,
-			onSpaceClosed: closingTime.onSpaceClosed,
 		}),
 		createReleaseAnnouncementFeature({
 			announcer: deps.announcer,
@@ -175,7 +164,6 @@ export function buildFeatures(deps: FeatureDeps): Feature[] {
 		}),
 		// Temporarily disabled: /spacestate isn't working. Re-enable once the API is fixed.
 		// createSpaceStateFeature({ api: deps.spaceState, reporter: deps.reporter }),
-		closingTime,
 		createEventsFeature({ calendar: deps.calendar, timezone: deps.timezone }),
 		createInfoFeature({ topics: deps.infoTopics }),
 		createWikiFeature({ wiki: deps.wiki, logger: deps.logger }),
@@ -240,7 +228,6 @@ export function buildFeatures(deps: FeatureDeps): Feature[] {
 			announcementRoutes: deps.announcementRoutes,
 			switches: deps.switches,
 			reporter: deps.reporter,
-			closingTimeFile: deps.closingTime.file,
 			parking: {
 				spots: deps.parkingSpots,
 				windows: deps.parkingWindows,

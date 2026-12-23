@@ -229,7 +229,7 @@ openr-doors env:
 
 # Pulls terraform-tfvars into infra/envs/<env>/terraform.tfvars, the app secrets (as
 # secrets-pull), and mirrors of the share: members.yaml, devices.yaml and data/ (schedules,
-# parking, announcement routes, closing time), never the door session or logs.
+# parking, announcement routes), never the door session or logs.
 # Pull everything for an env (tfvars, secrets, share config) to edit, plan or sync: `just pull dev|prod`
 [group('environments')]
 pull env:

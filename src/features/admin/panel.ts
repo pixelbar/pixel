@@ -26,7 +26,6 @@ import type {
 	Form,
 	FormInput,
 } from "../../core/ui.ts";
-import { MAX_CLOSING_TIME_MESSAGE, savedClosingTimeMessage } from "../closing-time/index.ts";
 import { type DoorbellAdminDeps, describeDoorbell } from "./doorbell.ts";
 import { describeDoors } from "./doors.ts";
 import { describeStates } from "./roles.ts";
@@ -34,7 +33,7 @@ import { describeStates } from "./roles.ts";
 /**
  * `/admin`: one command that opens a private panel (see docs/discord-components.md).
  * The home panel is Pixel's status, with a menu of sections: people, capabilities,
- * Discord roles, announcements, closing time, doors, the doorbell, OpenR and parking. Each section
+ * Discord roles, announcements, doors, the doorbell, OpenR and parking. Each section
  * shows what's set and has buttons, menus and forms to change it.
  *
  * Every change is an action with the admin floor, through the dispatcher, and runs
@@ -78,8 +77,6 @@ export const ADMIN_ACTIONS = {
 	releaseRemove: "admin.release-remove",
 	notificationForm: "admin.notification-form",
 	notificationSet: "admin.notification-set",
-	closingTimeForm: "admin.closing-time-form",
-	closingTimeSet: "admin.closing-time-set",
 	doorsAsk: "admin.doors-ask",
 	doors: "admin.doors",
 	doorbellForm: "admin.doorbell-form",
@@ -106,7 +103,6 @@ export const SECTIONS = [
 		label: "Announcements",
 		description: "Open/closed and release notes",
 	},
-	{ value: "closing-time", label: "Closing time", description: "The reminder posted at closing" },
 	{ value: "doors", label: "Doors", description: "Door control from Pixel, on or off" },
 	{ value: "doorbell", label: "Doorbell", description: "Where the doorbell is posted" },
 	{ value: "openr", label: "OpenR", description: "Pixel's OpenR login and the doors" },
@@ -127,7 +123,6 @@ export type AdminOperations = {
 		"set" | "remove" | "set-release" | "remove-release" | "set-notification" | "list",
 		SubcommandDefinition
 	>;
-	closingTime: SubcommandDefinition;
 	doors: Record<"on" | "off", SubcommandDefinition>;
 	doorbell: Record<"set" | "clear", SubcommandDefinition>;
 	openr: Record<"status" | "login" | "code" | "logout", SubcommandDefinition>;
@@ -139,7 +134,6 @@ export type AdminPanelDeps = {
 	capabilities: Pick<CapabilityRegistry, "all" | "has">;
 	roles: Pick<RoleMirror, "states">;
 	routes: Pick<AnnouncementRoutes, "list" | "listRelease" | "listNotifications">;
-	closingTimeFile: string;
 	switches: Parameters<typeof describeDoors>[0];
 	/** Whether OpenR is configured here. */
 	openr: boolean;
@@ -430,19 +424,6 @@ export function createAdminPanel(deps: AdminPanelDeps): {
 									],
 								]
 							: []),
-						[toAdmin()],
-					],
-				);
-			}
-			case "closing-time": {
-				const saved = savedClosingTimeMessage(deps.closingTimeFile);
-				return panel(
-					"Closing time",
-					saved === undefined
-						? ["No message is set, so Pixel posts its own."]
-						: ["Pixel posts this when the space closes:", "", saved],
-					[
-						[button("Change the message…", ADMIN_ACTIONS.closingTimeForm, {}, "primary")],
 						[toAdmin()],
 					],
 				);
@@ -923,11 +904,6 @@ export function createAdminPanel(deps: AdminPanelDeps): {
 								selected: true,
 							},
 							{
-								label: "Closing time",
-								value: "closingTime",
-								description: "Closing time reminders (also set via /closing-time)",
-							},
-							{
 								label: "Parking activity",
 								value: "parking",
 								description: "Every parking change (admin-only channel)",
@@ -951,7 +927,7 @@ export function createAdminPanel(deps: AdminPanelDeps): {
 		action(
 			ADMIN_ACTIONS.notificationSet,
 			[
-				choice("type", "Type", ["bot", "closingTime", "parking", "foodAlert"]),
+				choice("type", "Type", ["bot", "parking", "foodAlert"]),
 				{ name: "channel", description: "Channel", type: "channel" },
 			],
 			async (ctx) => {
@@ -959,33 +935,6 @@ export function createAdminPanel(deps: AdminPanelDeps): {
 				return { reply: above(said, await section(ctx, "announcements")) };
 			},
 		),
-
-		// Closing time
-		action(ADMIN_ACTIONS.closingTimeForm, [], () => {
-			const saved = savedClosingTimeMessage(deps.closingTimeFile);
-			return {
-				form: {
-					title: "Closing-time message",
-					submit: { action: ADMIN_ACTIONS.closingTimeSet },
-					fields: [
-						{
-							kind: "text",
-							name: "message",
-							label: "Message",
-							description: "Posted when the space closes. Markdown, {{date}}. No secrets.",
-							style: "paragraph",
-							maxLength: MAX_CLOSING_TIME_MESSAGE,
-							placeholder: "Please tidy up, and the last one out locks the door.",
-							...(saved ? { value: saved } : {}),
-						},
-					],
-				},
-			};
-		}),
-		action(ADMIN_ACTIONS.closingTimeSet, [text("message", "The message", true)], async (ctx) => {
-			const said = await run(ops.closingTime, ctx, { message: String(ctx.args.message) });
-			return { reply: above(said, await section(ctx, "closing-time")) };
-		}),
 
 		// Doors
 		action(ADMIN_ACTIONS.doorsAsk, [], () => ({

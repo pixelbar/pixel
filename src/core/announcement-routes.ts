@@ -42,7 +42,7 @@ export type ReleaseSet = {
 
 export type ReleaseRemove = { removed: boolean; saved: boolean };
 
-export type NotificationKind = "bot" | "closingTime" | "parking" | "foodAlert";
+export type NotificationKind = "bot" | "parking" | "foodAlert";
 
 export type NotificationChannel = {
 	kind: NotificationKind;
@@ -76,7 +76,7 @@ export type RouteManager = {
 	addRelease(channelId: string): Promise<ReleaseSet>;
 	/** Stops posting releases in a channel. */
 	removeRelease(channelId: string): Promise<ReleaseRemove>;
-	/** Lists all notification channels (bot, closing time, parking, food alerts). */
+	/** Lists all notification channels (bot, parking, food alerts). */
 	listNotifications(): readonly NotificationChannel[];
 	/**
 	 * Sets a notification channel. Pass undefined to clear it. Throws a `UserFacingError`

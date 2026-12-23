@@ -90,7 +90,6 @@ function setup(
 	});
 	const switches = new KindSwitch({ logger: silentLogger, switchable: ["door"] });
 	const routes = new AnnouncementRoutes();
-	const closingTimeFile = join(dir, "closing-time.md");
 	const doorbellSettings = new DoorbellSettings({ logger: silentLogger });
 	const doorbellCheck = vi.fn(
 		options.doorbell?.check ?? (async () => ({ ok: true as const, name: "doorbell" })),
@@ -108,7 +107,6 @@ function setup(
 			announcementRoutes: routes,
 			switches,
 			reporter: nullErrorReporter,
-			closingTimeFile,
 			parking: inMemoryParking(),
 			openr: { system: options.openr, doors: [], gateDoor: undefined },
 			doorbell: {
@@ -176,7 +174,6 @@ function setup(
 		store,
 		switches,
 		routes,
-		closingTimeFile,
 		doorbellSettings,
 		doorbellCheck,
 		registry,
@@ -242,7 +239,6 @@ describe("/admin", () => {
 			"capabilities",
 			"roles",
 			"announcements",
-			"closing-time",
 			"doors",
 		]);
 		const withOpenr = await setup({ openr: fakeOpenr() }).open();
@@ -460,7 +456,6 @@ describe("announcements", () => {
 			removeRelease: async () => ({ removed: true, saved: true }),
 			listNotifications: () => [
 				{ kind: "bot", channelId: undefined },
-				{ kind: "closingTime", channelId: undefined },
 				{ kind: "parking", channelId: undefined },
 				{ kind: "foodAlert", channelId: undefined },
 			],
@@ -488,7 +483,6 @@ describe("announcements", () => {
 			removeRelease: async () => ({ removed: true, saved: true }),
 			listNotifications: () => [
 				{ kind: "bot", channelId: undefined },
-				{ kind: "closingTime", channelId: undefined },
 				{ kind: "parking", channelId: undefined },
 				{ kind: "foodAlert", channelId: undefined },
 			],
@@ -510,7 +504,6 @@ describe("announcements", () => {
 			removeRelease: async () => ({ removed: true, saved: true }),
 			listNotifications: () => [
 				{ kind: "bot", channelId: undefined },
-				{ kind: "closingTime", channelId: undefined },
 				{ kind: "parking", channelId: undefined },
 				{ kind: "foodAlert", channelId: undefined },
 			],
@@ -532,7 +525,6 @@ describe("announcements", () => {
 			removeRelease: async () => ({ removed: true, saved: true }),
 			listNotifications: () => [
 				{ kind: "bot", channelId: undefined },
-				{ kind: "closingTime", channelId: undefined },
 				{ kind: "parking", channelId: undefined },
 				{ kind: "foodAlert", channelId: undefined },
 			],
@@ -614,20 +606,7 @@ describe("the doorbell", () => {
 	});
 });
 
-describe("closing time, doors and OpenR", () => {
-	it("changes the closing-time message on a form filled in with the saved one", async () => {
-		const t = setup();
-		const closing = await section(t, "closing-time");
-		expect(said(closing)).toContain("No message is set");
-		const form = formOf(await t.click(closing, "Change the message…"));
-		const saved = replyOf(await t.submit(form, { message: "Last out locks up." }));
-		expect(saved.text).toBe("Saved the closing-time message.");
-		expect(said(saved)).toContain("Last out locks up.");
-		expect(formOf(await t.click(saved, "Change the message…")).fields[0]).toMatchObject({
-			value: "Last out locks up.",
-		});
-	});
-
+describe("doors and OpenR", () => {
 	it("asks before switching door control off, and switches it back on", async () => {
 		const t = setup();
 		const doors = await section(t, "doors");

@@ -149,4 +149,19 @@ describe("AnnouncementRouteStore", () => {
 		expect(store.canAddRelease("999999999999999999")).toBe(false);
 		expect(store.canAddRelease(String(100000000000000000n))).toBe(true);
 	});
+
+	it("reads leftover notifications.closingTime and drops it, without marking the file unreadable", () => {
+		mkdirSync(join(dir, "data"), { recursive: true });
+		writeFileSync(
+			file,
+			`routes:\n  - style: live\n    channelId: "${A}"\nnotifications:\n  bot: "${B}"\n  closingTime: "${A}"\n`,
+		);
+		const logger = { ...silentLogger, error: vi.fn(), child: () => logger };
+		const store = new AnnouncementRouteStore({ file, logger });
+		expect(store.usable).toBe(true);
+		expect(store.list()).toEqual([{ style: "live", channelId: A }]);
+		expect(store.getNotifications()).toEqual({ bot: B });
+		expect(store.getNotifications()).not.toHaveProperty("closingTime");
+		expect(logger.error).not.toHaveBeenCalled();
+	});
 });

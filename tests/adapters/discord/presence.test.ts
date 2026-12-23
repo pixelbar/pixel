@@ -77,7 +77,20 @@ describe("presence publisher", () => {
 	it("ignores every other kind of announcement", async () => {
 		const { publisher, setPresence } = setup();
 		const others: Announcement[] = [
-			{ kind: "closing.time", text: "t", body: "b", at },
+			{
+				kind: "release",
+				version: "0.1.0",
+				build: {
+					version: "0.1.0",
+					commit: undefined,
+					branch: undefined,
+					env: "local",
+					runtime: "local",
+				},
+				notes: "notes",
+				at,
+				text: "released",
+			},
 			{
 				kind: "bot.status",
 				phase: "up",

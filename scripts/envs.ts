@@ -73,7 +73,7 @@ export type LocalFiles = {
 	membersFile: string;
 	/** Holds the mirror of the share's `home-assistant/devices.yaml`. */
 	homeAssistantDir: string;
-	/** Mirror of the share's `data/` (schedules, parking, announcement routes, closing time). */
+	/** Mirror of the share's `data/` (schedules, parking, announcement routes). */
 	dataDir: string;
 	/** What each share file was when it was last pulled, so a push sends only your edits. */
 	pulledFile: string;

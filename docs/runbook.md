@@ -24,7 +24,7 @@ Before you change anything on **prod**, read "Rules of thumb" below.
 - [The doorbell (pixel-phone)](#the-doorbell-pixel-phone)
 - [Terraform bootstrap](#terraform-bootstrap)
 - [Azure Container App (`dev`)](#azure-container-app-dev)
-- [Closing-time](#closing-time)
+- [Announcements](#announcements)
 - [Mastodon](#mastodon)
 - [Space state](#space-state)
 - [Secrets](#secrets) ([sync with Key Vault](#sync-secrets-with-key-vault), [pull and push an environment](#pull-and-push-an-environment))
@@ -72,7 +72,7 @@ Admin tasks in Discord are in one private panel, `/admin`. This runbook writes t
 | Check the config files without starting Pixel | `just validate-config` (the local bot's), or `just validate-config dev\|prod` (that environment's, as `just pull` wrote them) |
 | Make Discord pick up new or changed commands | Prod: a Release does it (the `register-prod` job, after a second Environment `prod` approval). Dev: `just deploy dev` or the Deploy dev workflow does it. By hand (rollbacks, or before `github_register_principal_id` is applied): `just register dev` or `just register prod`. Prod uses `.env.prod` (`PIXEL_ENV=prod`), never the Mini Pixel Dev token |
 | Add Pixel to a Discord server | [Adding Pixel to a Discord server](#adding-pixel-to-a-discord-server) |
-| Turn closing-time posts on or off, or change the text | [Closing-time](#closing-time) |
+| Change where open/closed or release notes are posted | [Announcements](#announcements) |
 | Change the top pages `/wiki` shows | Edit the links on the wiki's [Main Page](https://wiki.pixelbar.nl/Main_Page): `/wiki` offers the pages it links to, by title. Pixel picks up a change within 15 minutes. Nothing to restart |
 | Look up a person | `/admin` → People → **Look someone up…** (admins only) |
 | See what changed between versions | [`CHANGELOG.md`](../CHANGELOG.md) |
@@ -305,23 +305,17 @@ Members with the `parking` capability use `/park` (`/admin` → People → **Gra
 - **If `parking-spots.yaml` is invalid** (a bad hand edit), parking is off and `/admin` → Parking refuses changes; its panel and the logs (`parking.spots_unreadable`, and Sentry at startup) say why. Fix the file or restore it from backup, then restart. Pixel never overwrites it while it's invalid.
 - **If `parking-windows.yaml` is invalid,** borrowed spots are closed (our own spot still works) and `/admin` → Parking says so. The next open or close moves the broken file aside to `parking-windows.yaml.broken` and starts a new one; set today's openings again.
 
-## Closing-time
+## Announcements
 
-Members can post a closing-time reminder with `/closing-time`, and Pixel posts the same message automatically after a confirmed space-closed announcement. Both paths no-op if posting is off.
+Open/closed posts, release notes and notification channels are set at runtime with `/admin` → Announcements. They are saved in `data/announcement-routes.yaml` on the persist volume.
 
-**After a deploy that adds `/closing-time`, run `just register dev` or `just register prod`** so Discord lists the command.
+**After a deploy that adds, removes or renames commands** (including removing `/closing-time`), run `just register dev` or `just register prod` so Discord lists the current commands. A Release registers prod; `just deploy dev` registers dev.
 
 | I want to… | Do this |
 | --- | --- |
-| Turn it on | Set `DISCORD_CLOSING_TIME_CHANNEL_ID` to the Discord channel ID (local `.env`; on Azure, `discord_closing_time_channel_id` in that env's `terraform.tfvars`, then apply. Set by hand with `az`, the next apply removes it). The bot needs View Channel, Send Messages and Embed Links there |
-| Turn it off | Unset the variable, or set it to `off` or `none`. `/closing-time` then says so privately; the automatic path logs `closing_time.disabled` and does not fail space-close |
-| Change the text | `/admin` → Closing time → **Change the message…** (opens a modal, prefilled when a message is already saved). Pixel writes `data/closing-time.md` on the persist volume (Azure Files share on cloud — that write *is* the sync; there is no extra copy). You can still edit the file by hand. A missing or empty file uses a built-in default. No restart needed. `{{date}}` and the other date tokens fill in when it is posted. **Never put door codes, wifi passwords or personal data in it** |
 | Change where open/closed is announced | `/admin` → Announcements → **Add open/closed…** (a style and a channel), or **Stop open/closed in…**; the section lists them. It takes effect at once and is saved in `data/announcement-routes.yaml` on the persist volume. There is no environment setting for this; moving Pixel to another share means copying that file with the rest of `data/`. After deploying a version that adds the command, run `just register dev` / `just register prod`. **Upgrading from `DISCORD_ANNOUNCE_LIVE_CHANNEL_ID` / `DISCORD_ANNOUNCE_TIMELINE_CHANNEL_ID`:** those are gone and ignored, so set the same channels again with `/admin` → Announcements → **Add open/closed…** right after the deploy, or open/closed announcements stop. A route whose channel was deleted or lost permissions stays on the list with the reason (and is reported to Sentry at startup). Fix the channel's permissions and Pixel picks it up by itself within 5 minutes (log `announcements.route_on`), or set it again to check at once |
 | Change where release notes are posted | `/admin` → Announcements → **Add a release channel…**, or **Stop release notes in…**. Same file and rules as open/closed: any number of channels, takes effect at once, no environment setting. A new Pixel version posts its changelog once in each of those channels; a channel that failed or wasn't open yet catches up on the next start without re-posting to ones that already got it. The notes are the `## [x.y.z] - date` section of the `CHANGELOG.md` baked into the image, matched to the `package.json` version (not `PIXEL_VERSION`, which is a git SHA); a run from a checkout (no `PIXEL_VERSION`) never posts. Nothing posted? Look in Sentry Logs for `release.changelog_unreadable` or `release.no_notes` |
-| See that it posted | The configured channel: a "Closing time" embed, mentions disabled |
-| Discord lists `/closing-time` but Pixel says it doesn't know it, or shows an error and then the reminder still posts | Another instance is on this bot token. Stop the extra one (see [Incidents](#incidents)), then retry |
-
-The destination is a channel ID on purpose: do not hard-code a Discord channel in the code.
+| Upgrade past closing-time reminders | `/closing-time`, **Admin → Closing time**, and the automatic reminder after space-close are gone. Open/closed announcements are unchanged. Leftover `notifications.closingTime` in `data/announcement-routes.yaml` is read and dropped, and disappears the next time that file is saved. Leftover `DISCORD_CLOSING_TIME_CHANNEL_ID` and `PIXEL_CLOSING_TIME_FILE` are ignored. `data/closing-time.md` is no longer read and is safe to delete. Remove `discord_closing_time_channel_id` from that env's `terraform.tfvars` and from Key Vault `terraform-tfvars` before the next Terraform apply (Terraform no longer declares the variable). Coding agents must not apply prod |
 
 ## Food wishlist alerts
 
@@ -336,7 +330,7 @@ Pixel can toot announcements to a configured Mastodon account. It is **outbound 
 1. On the instance, create an application (Preferences → Development → New application). Name it something like `Pixel`. Scopes: **`write:statuses` only**. Do not enable read, follow or admin scopes.
 2. Mark the account as a bot and follow that instance's rules for automated accounts.
 3. Set `MASTODON_INSTANCE` to the instance origin (`https://mastodon.example`) and `MASTODON_ACCESS_TOKEN` to the access token. Set both or neither.
-4. Optional: `MASTODON_ACCOUNT` (public handle, logs only), `MASTODON_VISIBILITY` (`unlisted` default, or `public` for the local timeline), `MASTODON_ANNOUNCE_KINDS` (default `space.status`; add `closing.time` or `bot.status` if you want those too; `off` / `none` turns toots off).
+4. Optional: `MASTODON_ACCOUNT` (public handle, logs only), `MASTODON_VISIBILITY` (`unlisted` default, or `public` for the local timeline), `MASTODON_ANNOUNCE_KINDS` (default `space.status`; add `bot.status` if you want those too; `off` / `none` turns toots off). A leftover `closing.time` in that list is dropped.
 5. Restart Pixel. A line `publisher ready` with `publisher: mastodon` means it registered. The first confirmed space open or close should appear on the account.
 
 **Turn it off:** unset `MASTODON_INSTANCE` and `MASTODON_ACCESS_TOKEN` (or set `MASTODON_ANNOUNCE_KINDS` to `off`). Discord is unchanged.
@@ -512,6 +506,8 @@ These local files are gitignored and written readable only by you. **You need:**
 
 **Old `secrets.auto.tfvars`:** Terraform no longer has app-secret inputs (`discord_token`, `admins_yaml_file`, `sentry_dsn`, `spacestate_user`, …). If your file still sets them, Terraform warns about undeclared variables; delete those lines. Only `tailscale_auth_key` and `container_registry_password` belong there now.
 
+**Old `discord_closing_time_channel_id`:** Terraform no longer has this variable. If `terraform.tfvars` or Key Vault `terraform-tfvars` still sets it, remove the line (and `just push` the tfvars) before the next apply; Terraform warns about undeclared variables. Coding agents must not apply prod.
+
 **The first plan after ADR 0017** shows each app secret Terraform had written as "will no longer be managed by Terraform, but will not be destroyed", and any Tailscale or registry secret as "has moved to" `azurerm_key_vault_secret.infra`. That is expected: the secrets stay in Key Vault. If the plan **destroys** an `azurerm_key_vault_secret`, stop and ask (with `write_secrets = false`, Terraform removes the infra secrets it wrote, as it always did).
 
 **A new app secret, or a feature that needs one:** add it to the manifest first (above). Put the value in `.env.<env>` under its environment variable and `just secrets-push <env>` (it shows as `+` new in Key Vault), **then** turn the feature on in the tfvars and apply. The apply only references the secret, so it doesn't need the value.
@@ -527,7 +523,6 @@ These local files are gitignored and written readable only by you. **You need:**
 | `members.yaml` | `config/<env>/members.yaml` | File share | Yes, if you edited it (prefer `/admin`). Then `/admin` → **Reload the access lists** |
 | `devices.yaml` | `config/home-assistant/<env>/devices.yaml` | File share | Yes, if you edited it (prefer `just ha-devices`). Then **Reload the access lists** |
 | `schedules.yaml`, `parking-spots.yaml`, `parking-windows.yaml`, `parking-bookings.yaml`, `announcement-routes.yaml` | `config/<env>/data/` | File share (`data/`) | Yes, if you edited it (prefer `/schedule`, `/admin`). Then a restart, which it offers |
-| `closing-time.md` | `config/<env>/data/closing-time.md` | File share (`data/`) | Yes, if you edited it. Used from the next post |
 
 All of them are gitignored. Never mirrored: `data/openr-session.json` (the door session's cookies) and `data/logs/`.
 

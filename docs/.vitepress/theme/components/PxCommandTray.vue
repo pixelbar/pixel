@@ -62,7 +62,6 @@ const COMMANDS: readonly Command[] = [
 		description:
 			"Send feedback to Pixel's maintainers. Your message and username may be made public",
 	},
-	{ name: "/closing-time", description: "Post the closing-time reminder" },
 	{ name: "/ha", description: "The Home Assistant devices you may use: see them, and change them" },
 	{ name: "/schedule", description: "Schedule messages and polls, and manage them" },
 	{ name: "/park", description: "Get a parking spot at the gate, and manage yours" },

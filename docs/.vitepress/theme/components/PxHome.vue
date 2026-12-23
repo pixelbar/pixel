@@ -54,7 +54,7 @@ const tiers = [
 	},
 	{
 		tier: "member",
-		text: "A paid Pixelbar membership. Adds closing time, and doors with a capability.",
+		text: "A paid Pixelbar membership. Adds doors with a capability.",
 	},
 	{ tier: "admin", text: "Pixel's operators. Manage levels, capabilities and Pixel itself." },
 ] as const;

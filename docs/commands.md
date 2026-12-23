@@ -97,12 +97,6 @@ Sneak a cookie away from Fishbot.
 
 For paid members. Commands marked Friend also work with a friend membership.
 
-<PxCommand sig="/closing-time" tier="member" reply="private">
-
-Posts the closing-time reminder in the closing-time channel. Pixel also posts it by itself when the space closes.
-
-</PxCommand>
-
 ### Home Assistant
 
 Lights, switches and doors in the space. You only ever see the devices you're allowed to see, and you only get buttons for what you may change. Pixel checks again on every press, whatever the panel showed.
@@ -295,7 +289,7 @@ For Pixel's operators. Every reply is private, and every change is recorded. How
 
 <PxCommand sig="/admin" tier="admin" reply="private">
 
-Opens the admin panel: Pixel's health, with sections for people and their access levels, capabilities, Discord roles, announcements, the closing-time reminder, doors, the doorbell, OpenR and parking.
+Opens the admin panel: Pixel's health, with sections for people and their access levels, capabilities, Discord roles, announcements, doors, the doorbell, OpenR and parking.
 
 </PxCommand>
 
@@ -334,10 +328,6 @@ The channels where Pixel announces that the space opened or closed, and where it
 - **Single**: only the latest; the old post is deleted.
 
 **Add a release channel…** picks a channel for each new Pixel version's changelog (posted once per version). **Stop open/closed in…** and **Stop release notes in…** remove a channel. Changes take effect at once.
-
-### Closing time {#admin-closing-time}
-
-The reminder Pixel posts when the space closes, and by `/closing-time`. **Change the message…** opens the text, prefilled with the saved one. Markdown and date tokens like <code v-pre>{{date}}</code> work. With no message set, Pixel posts its own. It's posted in public, so never put door codes or other secrets in it.
 
 ### Doors {#admin-doors}
 

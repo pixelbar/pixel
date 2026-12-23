@@ -29,7 +29,6 @@ import { RateLimiter } from "./core/rate-limit.ts";
 import { CommandRegistry } from "./core/registry.ts";
 import { RoleMirror } from "./core/role-mirror.ts";
 import { CAPABILITIES } from "./features/capabilities.ts";
-import { closingTimeMessage } from "./features/closing-time/index.ts";
 import { buildFeatures } from "./features/index.ts";
 import { SCHEDULE_CAPABILITY } from "./features/schedules/index.ts";
 import { packageVersion } from "./observability/build-info.ts";
@@ -186,19 +185,6 @@ export function buildCore(
 			);
 			announcementRouteStore.setNotification("bot", config.discord.announce.botChannelId);
 		}
-		if (!notifications.closingTime && config.discord.announce.closingTimeChannelId) {
-			logger.warn(
-				{
-					event: "config.deprecated",
-					variable: "DISCORD_CLOSING_TIME_CHANNEL_ID",
-				},
-				"DISCORD_CLOSING_TIME_CHANNEL_ID is deprecated: use /admin → Announcements → Set notification channel instead",
-			);
-			announcementRouteStore.setNotification(
-				"closingTime",
-				config.discord.announce.closingTimeChannelId,
-			);
-		}
 		if (!notifications.parking && config.discord.announce.parkingChannelId) {
 			logger.warn(
 				{
@@ -331,11 +317,6 @@ export function buildCore(
 		wiki,
 		timezone: config.timezone,
 		logger,
-		closingTime: {
-			enabled: () => announcementRouteStore.getNotifications().closingTime !== undefined,
-			file: config.closingTimeFile,
-			message: closingTimeMessage(config.closingTimeFile, logger),
-		},
 		foodWishlist,
 		foodAlertChannelId: () => announcementRouteStore.getNotifications().foodAlert,
 		doorbell: { events: doorbell, settings: doorbellSettings, accept: options.doorbellAccept },

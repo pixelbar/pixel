@@ -10,7 +10,7 @@
  *     `infra/envs/<env>/terraform.tfvars`. Secret Terraform inputs never go in it: they
  *     belong in `secrets.auto.tfvars`, which stays on the laptop.
  *   - just pull also mirrors the env's file share: `members.yaml`, `devices.yaml` and
- *     Pixel's `data/` files (schedules, parking, announcement routes, closing time), and
+ *     Pixel's `data/` files (schedules, parking, announcement routes), and
  *     records what it pulled. just push sends back the ones you edited since (shown as a
  *     diff, checked the way Pixel reads them, and only if Pixel hasn't changed them
  *     since). The door session's cookies and the logs are never mirrored.

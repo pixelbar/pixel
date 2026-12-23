@@ -8,7 +8,7 @@ Pixel is a helpful assistant bot for members and visitors of the [Pixelbar](http
 
 Pixel starts on Discord. Its core doesn't depend on any platform. Mastodon is an optional outbound publisher (toots when the space opens or closes). Interactive platforms such as Telegram can be added later as separate adapters.
 
-> **Status:** phase 1 in progress. The core, the access lists and the Discord adapter work, with `/help`, `/ping`, `/status` (live from SpaceAPI), `/whoami` and `/admin` (`status`, `reload`, `level set`, `level get`, `sync`, `capabilities`, `doors`), plus open/closed announcements in Discord, `/closing-time` (a closing reminder, also posted automatically when the space closes), `/events` (from the server's scheduled events), `/info` (short answers about Pixelbar), `/wiki` (search Pixelbar's wiki, with buttons for its top pages), `/schedule` (messages and native polls posted in a channel once or on a repeat, for people with the `schedule-posts` capability), `/spacestate` (set the space open or closed, for members with the `spacestate` capability), `/park` and `/parking` (a parking spot at the gate, for members with the `parking` capability; admins manage spots with `/admin` → Parking) and `/ha` (a panel of the Home Assistant devices you may see; lights and switches if you hold the capability; doors for members with `ha-doors`). See [`docs/architecture.md`](docs/architecture.md), [`docs/identity-and-access.md`](docs/identity-and-access.md) and [`docs/home-assistant.md`](docs/home-assistant.md). To hide admin commands from other people in Discord, see [`docs/discord-command-visibility.md`](docs/discord-command-visibility.md).
+> **Status:** phase 1 in progress. The core, the access lists and the Discord adapter work, with `/help`, `/ping`, `/status` (live from SpaceAPI), `/whoami` and `/admin` (`status`, `reload`, `level set`, `level get`, `sync`, `capabilities`, `doors`), plus open/closed announcements in Discord, `/events` (from the server's scheduled events), `/info` (short answers about Pixelbar), `/wiki` (search Pixelbar's wiki, with buttons for its top pages), `/schedule` (messages and native polls posted in a channel once or on a repeat, for people with the `schedule-posts` capability), `/spacestate` (set the space open or closed, for members with the `spacestate` capability), `/park` and `/parking` (a parking spot at the gate, for members with the `parking` capability; admins manage spots with `/admin` → Parking) and `/ha` (a panel of the Home Assistant devices you may see; lights and switches if you hold the capability; doors for members with `ha-doors`). See [`docs/architecture.md`](docs/architecture.md), [`docs/identity-and-access.md`](docs/identity-and-access.md) and [`docs/home-assistant.md`](docs/home-assistant.md). To hide admin commands from other people in Discord, see [`docs/discord-command-visibility.md`](docs/discord-command-visibility.md).
 
 ## Stack
 
@@ -63,8 +63,6 @@ Pixel also says when **it** comes online and goes offline, in the announcements 
 
 A space change is posted once it has held for two checks in a row (about 30–60 seconds), so flicking the switch doesn't flood the channel. Nothing is posted when Pixel starts.
 
-**Closing time** (`DISCORD_CLOSING_TIME_CHANNEL_ID`): after a confirmed close, and when a member runs `/closing-time`, Pixel posts a reminder in that channel. Unset, `off` or `none` turns both paths off. Admins set the text with `/admin` → Closing time → **Change the message…** (a modal that prefills the saved message), which writes `data/closing-time.md` on the persist share. A missing file uses a built-in default. Do not put secrets in that file. `{{date}}` and the other date tokens fill in when it is posted. Mentions stay disabled. After a deploy that adds the command, run `just register dev` or `just register prod`.
-
 Give the bot these permissions in each channel: **View Channel**, **Send Messages** and **Embed Links**, plus **Read Message History** for the live style. Pixel checks this at startup and tells you in the logs if something is missing.
 
 ### Editing the `/info` topics
@@ -117,16 +115,14 @@ These are validated at startup. See `.env.example` and the [full list](docs/arch
 | `DISCORD_GUILD_ID`            | The one guild Pixel serves                         |
 | `DISCORD_ANNOUNCEMENTS_CHANNEL_ID` | Optional. Where announcements and the weekly poll are posted. `/info` points people at it |
 | `DISCORD_ANNOUNCE_BOT_CHANNEL_ID` | Optional. Post Pixel's own online/offline status here instead of the announcements channel |
-| `DISCORD_CLOSING_TIME_CHANNEL_ID` | Optional. Channel for the closing-time reminder. Unset, `off` or `none` disables it |
 | `DISCORD_PARKING_CHANNEL_ID` | Optional. A private admin channel where Pixel posts every parking change. Unset, `off` or `none` disables it |
-| `PIXEL_CLOSING_TIME_FILE` | Optional. Closing-time message body. Defaults to `data/closing-time.md`. Missing or empty → built-in default |
 | `DISCORD_ROLE_MEMBER`, `DISCORD_ROLE_FRIEND` | Optional. A Discord role (name or ID) that each level is mirrored to. Unset means not mirrored |
 | `DISCORD_ROLE_SYNC` | Optional. `on` also reads those roles back into `members.yaml` every minute (needs the Server Members Intent) |
 | `HOME_ASSISTANT_URL`, `HOME_ASSISTANT_TOKEN` | Optional, set both or neither. How Pixel reaches Home Assistant (for example the Nabu Casa URL) and a long-lived token from a **non-admin** HA user |
 | `PIXEL_HOME_ASSISTANT_DIR`    | Optional. Where `devices.yaml` (the Home Assistant device allow-list) lives. Defaults to `config/home-assistant/`. Copy `devices.example.yaml` there when you set up Home Assistant |
 | `SPACEAPI_URL`                | Optional. Defaults to `https://spaceapi.pixelbar.nl/` |
 | `WIKI_API_URL`                | Optional. The MediaWiki `api.php` `/wiki` searches. Defaults to `https://wiki.pixelbar.nl/w/api.php` |
-| `PIXEL_DATA_DIR`              | Optional. Runtime files: `schedules.yaml` (keep this), `home-switches.state`, `space.state`, `announcement-routes.yaml` (the channels set with `/admin` → Announcements), optional `closing-time.md`. Defaults to `data/` |
+| `PIXEL_DATA_DIR`              | Optional. Runtime files: `schedules.yaml` (keep this), `home-switches.state`, `space.state`, `announcement-routes.yaml` (the channels set with `/admin` → Announcements). Defaults to `data/` |
 | `PIXEL_TIMEZONE`              | Optional. The time zone `/events` shows times in, and that `{{date}}` tokens use when a user-set post goes out. Defaults to `Europe/Amsterdam` |
 | `PIXEL_CONTENT_DIR`           | Optional. Where the `/info` topics live (`info/*.md`). Defaults to `content` |
 | `PIXEL_HEARTBEAT_MINUTES`     | Optional. How often Pixel checks in with a Sentry cron monitor (`pixel-<env>`) so Sentry can alert when it goes quiet. Default 5, 0 turns it off |

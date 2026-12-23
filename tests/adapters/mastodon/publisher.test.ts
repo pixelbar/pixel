@@ -7,7 +7,6 @@ import {
 import type { Toot } from "../../../src/adapters/mastodon/toots.ts";
 import type {
 	BotStatusAnnouncement,
-	ClosingTimeAnnouncement,
 	SpaceStatusAnnouncement,
 } from "../../../src/core/announcement.ts";
 import { silentLogger } from "../../../src/core/logger.ts";
@@ -18,13 +17,6 @@ const open: SpaceStatusAnnouncement = {
 	at: new Date("2026-10-11T18:00:00Z"),
 	openedAt: null,
 	text: "🟢 Pixelbar is now open",
-};
-
-const closing: ClosingTimeAnnouncement = {
-	kind: "closing.time",
-	text: "The space is closing.",
-	body: "Discord **markdown**",
-	at: new Date("2026-10-11T22:00:00Z"),
 };
 
 const botDown: BotStatusAnnouncement = {
@@ -44,9 +36,7 @@ const botDown: BotStatusAnnouncement = {
 	text: "🔴 Pixel 0.6.0 is going offline: restarting",
 };
 
-function setup(
-	kinds: ReadonlySet<"space.status" | "closing.time" | "bot.status"> = new Set(["space.status"]),
-) {
+function setup(kinds: ReadonlySet<"space.status" | "bot.status"> = new Set(["space.status"])) {
 	const posted: Toot[] = [];
 	const client: MastodonStatusClient = {
 		postStatus: vi.fn(async (toot) => {
@@ -77,18 +67,15 @@ describe("createMastodonPublisher", () => {
 
 	it("ignores kinds that are not routed", async () => {
 		const { publisher, client } = setup();
-		await publisher.publish(closing);
 		await publisher.publish(botDown);
 		expect(client.postStatus).not.toHaveBeenCalled();
 	});
 
-	it("toots closing.time and bot.status when those kinds are routed", async () => {
-		const { publisher, posted } = setup(new Set(["closing.time", "bot.status"]));
-		await publisher.publish(closing);
+	it("toots bot.status when that kind is routed", async () => {
+		const { publisher, posted } = setup(new Set(["bot.status"]));
 		await publisher.publish(botDown);
 		await publisher.publish(open);
 		expect(posted).toEqual([
-			{ status: "The space is closing.", visibility: "public" },
 			{ status: "🔴 Pixel 0.6.0 is going offline: restarting", visibility: "public" },
 		]);
 	});

@@ -15,7 +15,6 @@ import type { HomeDeviceStore } from "../../services/home-devices.ts";
 import type { KindSwitch } from "../../services/kind-switch.ts";
 import { createAnnouncementsSubgroup } from "./announcements.ts";
 import { createCapabilitySubgroup } from "./capabilities.ts";
-import { createClosingTimeSubgroup } from "./closing-time.ts";
 import { createDoorbellSubgroup, type DoorbellAdminDeps } from "./doorbell.ts";
 import { createDoorsSubgroup, describeDoors } from "./doors.ts";
 import { describeHome, homeLines, reloadDevices } from "./home.ts";
@@ -50,8 +49,6 @@ export type AdminDeps = {
 	>;
 	reporter: ErrorReporter;
 	now?: () => Date;
-	/** Persist path for the closing-time body (`PIXEL_DATA_DIR` / Azure Files). */
-	closingTimeFile: string;
 	/** Parking spots and opening times (`/admin` → Parking). */
 	parking: Omit<ParkingAdminDeps, "now">;
 	/** Pixel's OpenR login (`/admin` → OpenR). */
@@ -83,8 +80,6 @@ export function createAdminFeature(deps: AdminDeps): Feature {
 	const doorbell = subcommands(createDoorbellSubgroup(deps.doorbell));
 	const openr = subcommands(createOpenrSubgroup({ ...deps.openr, reporter: deps.reporter, now }));
 	const [sync] = createRoleSubcommands(deps.access, deps.roles);
-	const [closingTime] = createClosingTimeSubgroup({ closingTimeFile: deps.closingTimeFile })
-		.subcommands as SubcommandDefinition[];
 
 	const status: SubcommandDefinition = {
 		name: "status",
@@ -179,7 +174,6 @@ export function createAdminFeature(deps: AdminDeps): Feature {
 				"set-notification": need(announcements, "set-notification"),
 				list: need(announcements, "list"),
 			},
-			closingTime: closingTime as SubcommandDefinition,
 			doors: { on: need(doors, "on"), off: need(doors, "off") },
 			doorbell: { set: need(doorbell, "set"), clear: need(doorbell, "clear") },
 			openr: {
@@ -193,7 +187,6 @@ export function createAdminFeature(deps: AdminDeps): Feature {
 		capabilities: deps.capabilities,
 		roles: deps.roles,
 		routes: deps.announcementRoutes,
-		closingTimeFile: deps.closingTimeFile,
 		switches: deps.switches,
 		openr: deps.openr.system !== undefined,
 		doorbell: deps.doorbell,

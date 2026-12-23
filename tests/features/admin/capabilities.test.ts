@@ -98,7 +98,6 @@ function setup(registry = REGISTRY, ops = nodeFileOps) {
 			announcementRoutes: new AnnouncementRoutes(),
 			switches: new KindSwitch({ logger: silentLogger, switchable: ["door"] }),
 			reporter,
-			closingTimeFile: "data/closing-time.md",
 			parking: inMemoryParking(),
 			openr: { system: undefined, doors: [], gateDoor: undefined },
 			doorbell: {

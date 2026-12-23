@@ -473,7 +473,6 @@ const DATA_FILES: readonly Omit<ShareFile, "mirror">[] = [
 			return undefined;
 		}),
 	},
-	{ path: "closing-time.md", pickup: "none" },
 ];
 
 export function shareFiles(target: Target): ShareFile[] {
