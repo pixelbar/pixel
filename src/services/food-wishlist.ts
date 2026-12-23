@@ -5,9 +5,12 @@ import { z } from "zod";
 import type { Logger } from "../core/logger.ts";
 
 /**
- * The food wishlist: snacks and food members would like the hackerspace to stock.
- * Kept in `data/food-wishlist.yaml` and changed through `/food`. Each item has a
- * name and who requested it. Safe to delete if you want to start fresh.
+ * Food lists for `/food`, kept in `data/food-wishlist.yaml` (safe to delete to
+ * start fresh). Two separate lists in one file:
+ * - **Wishlist**: snacks and food members would like the hackerspace to stock
+ *   (“I want X”), each with who requested it.
+ * - **Out of stock**: things we stock that we ran out of, each with who reported it.
+ * Reporting out of stock never reads or writes the wishlist, and vice versa.
  */
 
 export type Comment = {
@@ -190,7 +193,7 @@ export class FoodWishlistStore {
 	}
 
 	/**
-	 * Report an item as out of stock.
+	 * Report an item as out of stock. Does not look at or change the wishlist.
 	 */
 	reportOutOfStock(itemName: string, by: { ref: string; name: string }, now: Date): OutOfStockItem {
 		this.#writable();

@@ -371,10 +371,10 @@ const outOfStockForm: Form = {
 			kind: "text",
 			name: "item",
 			label: "Item name",
-			description:
-				"What do we have that's about to run out? Type a name if it isn't on the wishlist.",
+			description: "What did we run out of? Type the name of something we stock.",
 			style: "short",
 			maxLength: MAX_ITEM_NAME,
+			placeholder: "e.g. milk, toilet paper",
 			required: true,
 		},
 	],
@@ -435,7 +435,7 @@ export function createFoodFeature(deps: FoodDeps): Feature {
 				description:
 					notice.length > 0
 						? notice.join("\n")
-						: "The wishlist is for food you'd like the hackerspace to stock. Report out of stock for something we have that's about to run out. Admins will buy items from the list. Pick an existing item to +1 it, or add a new name.",
+						: "The wishlist is for food you'd like the hackerspace to stock. Report out of stock when we ran out of something we have. Admins will buy items from the list. Pick an existing item to +1 it, or add a new name.",
 				accent: "brand",
 			},
 			{
@@ -477,7 +477,7 @@ export function createFoodFeature(deps: FoodDeps): Feature {
 
 		controls.push([
 			button("Add wishlist item", ACTIONS.addForm, {}, "success"),
-			button("Report out of stock", ACTIONS.outOfStockPick, {}, "danger"),
+			button("Report out of stock", ACTIONS.outOfStockForm, {}, "danger"),
 			button("Clear my items…", ACTIONS.clearMinePick),
 		]);
 
@@ -944,46 +944,6 @@ export function createFoodFeature(deps: FoodDeps): Feature {
 						...(pages > 1 ? [`Page ${current + 1} of ${pages}.`] : []),
 					].join("\n"),
 					accent: "negative",
-				},
-			],
-			private: true,
-			controls,
-		};
-	}
-
-	function outOfStockPickPanel(_principal: Principal, page = 0, notice?: string): Reply {
-		const all = selectableWishlist(deps.wishlist.wishlist());
-		const { shown, current, pages } = pageSlice(all, page);
-		const controls: ControlRow[] = [];
-		if (shown.length > 0) {
-			controls.push([
-				{
-					kind: "select",
-					placeholder: "Choose a wishlist item…",
-					call: { action: ACTIONS.outOfStock },
-					arg: "item",
-					options: shown.map((item) => wishlistOption(item)),
-				},
-			]);
-		}
-		if (pages > 1) controls.push(pagingRow(ACTIONS.outOfStockPick, current, pages));
-		controls.push([
-			button("Something else…", ACTIONS.outOfStockForm, {}, "primary"),
-			button("Back", ACTIONS.home),
-		]);
-
-		return {
-			embeds: [
-				{
-					title: "🛒 Report out of stock",
-					description: [
-						...(notice ? [notice, ""] : []),
-						all.length > 0
-							? "Pick a wishlist item that's about to run out, or type the name of something else we have that's about to run out."
-							: "No wishlist items to pick from. Type the name of something we have that's about to run out.",
-						...(pages > 1 ? [`Page ${current + 1} of ${pages}.`] : []),
-					].join("\n"),
-					accent: "brand",
 				},
 			],
 			private: true,
@@ -1586,9 +1546,8 @@ export function createFoodFeature(deps: FoodDeps): Feature {
 			return { reply: await onPanel(ctx.principal, () => notices) };
 		}),
 
-		action(ACTIONS.outOfStockPick, [pageArg], (ctx) => ({
-			reply: outOfStockPickPanel(ctx.principal, Number(ctx.args.page ?? 0)),
-		})),
+		// Older panels opened a wishlist picker; keep the action so those buttons still work.
+		action(ACTIONS.outOfStockPick, [], () => ({ form: outOfStockForm })),
 
 		action(ACTIONS.outOfStockForm, [], () => ({ form: outOfStockForm })),
 
@@ -1602,17 +1561,15 @@ export function createFoodFeature(deps: FoodDeps): Feature {
 
 			usable();
 			const by = { ref: actorRef(ctx.principal), name: ctx.principal.displayName };
-			// Select values are normalized ids; prefer the wishlist display name when known.
-			const fromWishlist = deps.wishlist.find(itemName);
-			const reportName = fromWishlist?.name ?? itemName;
-			if (!fromWishlist && reportName.length > MAX_ITEM_NAME) {
+			// Out of stock is its own list: use the typed name as written, never a wishlist entry.
+			if (itemName.length > MAX_ITEM_NAME) {
 				return {
 					reply: await onPanel(ctx.principal, () => [
 						`⚠️ Item names can be at most ${MAX_ITEM_NAME} characters.`,
 					]),
 				};
 			}
-			const item = deps.wishlist.reportOutOfStock(reportName, by, now());
+			const item = deps.wishlist.reportOutOfStock(itemName, by, now());
 
 			const wasNew =
 				item.reportedBy.ref === by.ref && item.reportedAt.getTime() === now().getTime();

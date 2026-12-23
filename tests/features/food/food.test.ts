@@ -114,9 +114,7 @@ describe("/food", () => {
 		const reply = await run({}, alice);
 
 		expect(main(reply)).toContain("The wishlist is for food you'd like the hackerspace to stock");
-		expect(main(reply)).toContain(
-			"Report out of stock for something we have that's about to run out",
-		);
+		expect(main(reply)).toContain("Report out of stock when we ran out of something we have");
 		expect(main(reply)).toContain("Admins will buy items from the list");
 		expect(wishlistSection(reply)).toBe("No items on the wishlist yet.");
 		expect(reply.private).toBe(true);
@@ -136,7 +134,11 @@ describe("/food", () => {
 			(c): c is Extract<Control, { kind: "button" }> => c.kind === "button",
 		);
 		expect(buttons.find((b) => b.label === "Add wishlist item")?.style).toBe("success");
+		expect(buttons.find((b) => b.label === "Add wishlist item")?.call.action).toBe("food.add-form");
 		expect(buttons.find((b) => b.label === "Report out of stock")?.style).toBe("danger");
+		expect(buttons.find((b) => b.label === "Report out of stock")?.call.action).toBe(
+			"food.out-of-stock-form",
+		);
 		expect(buttons.find((b) => b.label === "Clear my items…")?.style).toBe("secondary");
 	});
 
@@ -627,16 +629,19 @@ describe("food.remove-admin", () => {
 });
 
 describe("food.out-of-stock", () => {
-	it("opens a pick panel with wishlist items and a free-text option", async () => {
+	it("opens a free-text form from Report out of stock, not a wishlist picker", async () => {
 		const { act, wishlist } = setup();
 		wishlist.request("Club-Mate", { ref: actorRef(alice), name: "Alice" });
-		const result = await act("food.out-of-stock-pick", {}, alice);
+		const fromHome = await act("food.out-of-stock-form", {}, alice);
+		const fromLegacyPick = await act("food.out-of-stock-pick", {}, alice);
 
-		if (!("reply" in result)) throw new Error("Expected reply");
-		expect(select(result.reply, "Choose a wishlist item…").options.map((o) => o.value)).toEqual([
-			"club-mate",
-		]);
-		expect(labels(result.reply)).toContain("Something else…");
+		if (!("form" in fromHome) || !fromHome.form) throw new Error("Expected form");
+		if (!("form" in fromLegacyPick) || !fromLegacyPick.form) throw new Error("Expected form");
+		expect(fromHome.form.title).toBe("Report out of stock");
+		expect(fromHome.form.fields[0]?.description).toBe(
+			"What did we run out of? Type the name of something we stock.",
+		);
+		expect(fromLegacyPick.form.title).toBe("Report out of stock");
 	});
 
 	it("reports an item out of stock", async () => {
@@ -827,7 +832,7 @@ describe("pick panels and edge cases", () => {
 		const result = await act("food.out-of-stock-form", {}, alice);
 		if (!("form" in result) || !result.form) throw new Error("Expected form");
 		expect(result.form.fields[0]?.description).toBe(
-			"What do we have that's about to run out? Type a name if it isn't on the wishlist.",
+			"What did we run out of? Type the name of something we stock.",
 		);
 	});
 
@@ -964,37 +969,14 @@ describe("pick panels and edge cases", () => {
 		expect(main(result.reply)).toContain("Please provide an item name");
 	});
 
-	it("reports out of stock from a wishlist select value", async () => {
+	it("reports out of stock with the typed name, ignoring wishlist casing", async () => {
 		const { act, wishlist } = setup();
 		wishlist.request("Club-Mate", { ref: actorRef(alice), name: "Alice" });
 		const result = await act("food.out-of-stock", { item: "club-mate" }, bob);
 		if (!("reply" in result)) throw new Error("Expected reply");
-		expect(main(result.reply)).toContain("Reported **Club-Mate**");
-		expect(wishlist.outOfStock()[0]?.name).toBe("Club-Mate");
-	});
-
-	it("out-of-stock pick with an empty wishlist still offers free text", async () => {
-		const { act, wishlist } = setup();
-		wishlist.reportOutOfStock("Milk", { ref: actorRef(alice), name: "Alice" }, NOW);
-		expect(wishlist.outOfStock()).toHaveLength(1);
-		const result = await act("food.out-of-stock-pick", {}, bob);
-		if (!("reply" in result)) throw new Error("Expected reply");
-		expect(main(result.reply)).toContain(
-			"No wishlist items to pick from. Type the name of something we have that's about to run out.",
-		);
-		expect(main(result.reply)).not.toContain("Nothing is on the wishlist yet");
-		expect(labels(result.reply)).toContain("Something else…");
-	});
-
-	it("out-of-stock pick with wishlist shortcuts uses about-to-run-out wording", async () => {
-		const { act, wishlist } = setup();
-		wishlist.request("Club-Mate", { ref: actorRef(alice), name: "Alice" });
-		const result = await act("food.out-of-stock-pick", {}, bob);
-		if (!("reply" in result)) throw new Error("Expected reply");
-		expect(main(result.reply)).toContain(
-			"Pick a wishlist item that's about to run out, or type the name of something else we have that's about to run out.",
-		);
-		expect(labels(result.reply)).toContain("[Choose a wishlist item…]");
+		expect(main(result.reply)).toContain("Reported **club-mate**");
+		expect(wishlist.outOfStock()[0]?.name).toBe("club-mate");
+		expect(wishlist.find("Club-Mate")?.name).toBe("Club-Mate");
 	});
 
 	it("pages clear-mine-pick when the caller has many items", async () => {
@@ -1028,19 +1010,6 @@ describe("pick panels and edge cases", () => {
 		if (!("reply" in remove) || !("reply" in clear)) throw new Error("Expected reply");
 		expect(main(remove.reply)).toContain("Page 2 of 2");
 		expect(main(clear.reply)).toContain("Page 2 of 2");
-	});
-
-	it("pages out-of-stock pick", async () => {
-		const { act, wishlist } = setup();
-		for (let i = 0; i < 26; i++) {
-			wishlist.request(`Item-${String(i).padStart(2, "0")}`, {
-				ref: actorRef(alice),
-				name: "Alice",
-			});
-		}
-		const result = await act("food.out-of-stock-pick", { page: 1 }, bob);
-		if (!("reply" in result)) throw new Error("Expected reply");
-		expect(main(result.reply)).toContain("Page 2 of 2");
 	});
 
 	it("refuses changes when the wishlist file is broken", async () => {
