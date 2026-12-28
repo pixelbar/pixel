@@ -66,6 +66,10 @@ const COMMANDS: readonly Command[] = [
 	{ name: "/schedule", description: "Schedule messages and polls, and manage them" },
 	{ name: "/park", description: "Get a parking spot at the gate, and manage yours" },
 	{
+		name: "/food",
+		description: "Manage the hackerspace's food wishlist",
+	},
+	{
 		name: "/im-hungry",
 		description: "Places to eat near the hackerspace: list, add and vote",
 	},

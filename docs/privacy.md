@@ -13,12 +13,14 @@ Pixel stores as little as it can. It has no database. It identifies people only 
 | What | Why |
 | --- | --- |
 | Discord user ID, membership tier, optional note, capabilities, feature restrictions and their expiry | Access control: so Pixel knows which commands you may use |
+| Restaurant suggestions, notes, links and votes, with your Discord ID and display name | Everyone can see suggestions and totals. The list shows you which votes are yours |
+| Wishlist items, stock reports and admin comments, with Discord IDs and display names | Friends and members see requests and reports with names. Only admins see comments. A configured alert channel also receives changes |
 | Creator ID and display name, schedule name, message or poll text, timing, channels and any reminder or results settings | To post it later, if you used `/schedule` |
 | Your Discord ID, display name and answer, when you press a button on an attendance poll ("who's coming") | To count the answers and show who's coming. Your name and answer are shown publicly on the poll and in its results posts, like a Discord poll's voters. Press your answer again to take it back |
 | Your Discord ID and display name, when you press **Answer** on a doorbell post | Your display name is shown on the post, so others know someone's going to the door. Your Discord ID goes to pixel-phone, the doorbell service, which records who answered each call. Pixel doesn't keep the caller's phone number |
 | Discord ID, display name, handle, and what you did (command name and outcome, not the words you typed) | Moderation and debugging |
 | Errors, with the same identity fields when they happened during a command | Debugging |
-| A `/feedback` message, with your Discord name, handle and ID | So maintainers can follow up. This is the only place Pixel keeps words you typed |
+| A `/feedback` message, with your Discord name, handle and ID | So maintainers can follow up. The message goes to Sentry user feedback |
 
 `/whoami` shows you the Discord ID and access level Pixel has for you.
 
@@ -28,7 +30,7 @@ Other members with `schedule-posts` can see your display name, schedule name, ch
 
 ## What Pixel does not store
 
-- Ordinary Discord message content, and command arguments (except `/feedback`)
+- Ordinary Discord chat or searches in the command picker
 - Votes on native Discord polls Pixel posts (Discord counts those)
 - Anything Discord itself holds about your account or messages. That is Discord's data: see [Discord's privacy policy](https://discord.com/privacy)
 
@@ -43,6 +45,8 @@ Pixel never logs secrets. Token-shaped strings are scrubbed from logs and Sentry
 | Where | How long |
 | --- | --- |
 | Access lists (`config/members.yaml`, `config/admins.yaml`) on the host, and the previous `members.yaml.bak` | Until you are removed. Admin IDs also live in Azure Key Vault |
+| Places and votes (`data/im-hungry.yaml`) | Until withdrawn or removed. The original submitter stays on the place until it leaves the list |
+| Food requests and reports (`data/food-wishlist.yaml`) | Until withdrawn or cleared. Alert messages stay in Discord until deleted |
 | Scheduled posts (`data/schedules.yaml`) | Until that schedule is deleted |
 | Attendance poll answers (`data/attendance.yaml`) | A week after that poll closes |
 | Parking opening times (`data/parking-windows.yaml`): the admin who set each one | Until it ends, the same day at the latest |
