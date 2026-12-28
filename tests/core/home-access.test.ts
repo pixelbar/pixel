@@ -100,13 +100,13 @@ describe("acting on a device: every combination", () => {
 		["another kind's capability", ["ha-doors", "ha-switches"]],
 		["both", [HA_ADMIN, "ha-lights"]],
 	];
-	const holdsEnough = (held: string[]) => held.includes(HA_ADMIN) || held.includes("ha-lights");
 
 	for (const floor of ["friend", "member", "admin"] as const) {
 		for (const tier of TIERS) {
 			for (const [label, held] of holdings) {
 				const tierOk = tier !== "guest" && TIERS.indexOf(tier) >= TIERS.indexOf(floor);
-				const expected = tierOk && holdsEnough(held);
+				const expected =
+					tierOk && ((tier === "admin" && held.includes(HA_ADMIN)) || held.includes("ha-lights"));
 				it(`a ${tier} holding ${label} on a light with a ${floor} floor: ${expected ? "allowed" : "refused"}`, () => {
 					const decision = canActOnDevice(
 						device("light", { minTier: floor }),
@@ -150,8 +150,15 @@ describe("acting on a device: every combination", () => {
 		);
 	});
 
+	it("lets a friend read a friend switch but never control it", () => {
+		const friend = person("friend", ["ha-switches", HA_ADMIN]);
+		const socket = device("switch", { minTier: "friend" });
+		expect(canViewDevice(socket, friend).allowed).toBe(true);
+		expect(canActOnDevice(socket, "on", friend).allowed).toBe(false);
+		expect(actionableDevices([socket], friend)).toEqual([]);
+	});
 	it("lets ha-admin act on every kind", () => {
-		const admin = person("member", [HA_ADMIN]);
+		const admin = person("admin", [HA_ADMIN]);
 		for (const [kind, action] of [
 			["light", "on"],
 			["switch", "off"],

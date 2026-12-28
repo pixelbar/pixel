@@ -1,5 +1,5 @@
 import { TIER_LABELS, type Tier } from "../../core/access.ts";
-import type { CapabilityRegistry } from "../../core/capabilities.ts";
+import { type CapabilityRegistry, eligible, heldCapabilities } from "../../core/capabilities.ts";
 import type { ResolvedUser, SubcommandDefinition, SubgroupDefinition } from "../../core/command.ts";
 import { UserFacingError } from "../../core/errors.ts";
 import { escapeMarkdown, inlineCode } from "../../core/format.ts";
@@ -24,7 +24,7 @@ const LEVELS: readonly MemberTier[] = ["member", "friend", "guest"];
 
 export function createLevelSubgroup(
 	access: MemberCommandDeps,
-	capabilities: Pick<CapabilityRegistry, "has">,
+	capabilities: Pick<CapabilityRegistry, "get">,
 	roles: Pick<RoleMirror, "apply" | "inspect">,
 ): SubgroupDefinition {
 	const subcommands: SubcommandDefinition[] = [
@@ -37,7 +37,7 @@ export function createLevelSubgroup(
 				{ name: "user", description: "The person", type: "user", required: true },
 				{
 					name: "level",
-					description: "Their new level (guest keeps their entry but gives no access)",
+					description: "Their new level (guest keeps their record and community access)",
 					type: "string",
 					required: true,
 					choices: LEVELS,
@@ -160,7 +160,7 @@ export function createLevelSubgroup(
 				const view = access.view;
 				const record = view.records.get(target.id);
 				const tier: Tier = view.discord.get(target.id) ?? "guest";
-				const held = record?.capabilities ?? [];
+				const held = record ? heldCapabilities(record, view.tierCapabilities) : [];
 				const rolesField = inspectionField(
 					await roles.inspect(target.id),
 					wantedFor(view, target.id),
@@ -183,9 +183,13 @@ export function createLevelSubgroup(
 										held.length === 0
 											? "None"
 											: `${held
-													.map((name) =>
-														capabilities.has(name) ? name : `${name} (not registered, ignored)`,
-													)
+													.map((name) => {
+														const def = capabilities.get(name);
+														if (!def) return `${name} (not registered, ignored)`;
+														return tier === "guest" || eligible(def, tier)
+															? name
+															: `${name} (inactive)`;
+													})
 													.join(", ")}${tier === "guest" ? " (inactive while a guest)" : ""}`,
 								},
 								...(record && record.revoked.length > 0

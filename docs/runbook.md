@@ -166,7 +166,16 @@ That's all: Pixel updates `members.yaml` itself (writing the person's Discord us
 
 **If you edited a file and Pixel won't start:** run `just validate-config`. It names the file, the position and the field, never the value. Fix that and start again. A bad `admins.yaml` or a missing admin list is a startup failure by design. `members.yaml.bak` is the previous good copy if you need to go back.
 
-**Capabilities** (extra permissions such as `ha-lights`): `/admin` → People → **Grant capabilities…**, `/admin` → People → **Grant every capability…** (every capability in one audited change) and `/admin` → Capabilities. To give one to everyone at a level, use `/admin` → Capabilities → **What friends get** / **What members get** (`level:friend` reaches friends and members) and `revoke-level` to take it back; it is saved in the `tiers:` section at the top of `members.yaml`, and a hand edit there needs `/admin` → **Reload the access lists** like any other. They only ever work for members, friends and admins, never guests. A real individual grant or revoke also DMs the person, naming the capability; a level change DMs nobody. If they have DMs from server members closed, the change still applies; look for `capability.dm_failed` in the logs (IDs, not the message text).
+**Before upgrading** review existing `schedule-posts` grants, including old friend grants and anyone given every capability. Friends holding it can now schedule posts. Remove unwanted grants before rollout. Switch control now needs member access. A level grant of `ha-admin` is ignored. Grant it directly only to admins who need it. Keep door grants narrow.
+
+| Task | In `/admin` |
+| --- | --- |
+| Check a person | People → Look someone up → Access & permissions in detail |
+| Add or remove grants | People → Grant capabilities or Revoke capabilities |
+| Change a level’s grants | Access & permissions → What friends get or What members get |
+| Stop abuse | People → Restrictions |
+
+A level grant reaches current and future people automatically. Each personal revocation wins until explicitly lifted. If a capability DM fails, the change still applies. Look for `capability.dm_failed`.
 
 **Azure (`dev`):**
 
@@ -321,7 +330,7 @@ That restarts the running revision (`az containerapp revision restart`); it does
 
 ## Scheduled posts
 
-Members with the `schedule-posts` capability schedule messages, polls and attendance polls with `/schedule` (`/admin` → People → **Grant capabilities…**). The private panel lists a schedule only if the caller can view the post channel and any reminder and results channels. If a schedule is missing, check **View Channel** for the caller and Pixel in each destination. If Discord cannot confirm access, try again later. A hidden schedule can still run.
+Friends and members with the `schedule-posts` capability schedule messages, polls and attendance polls with `/schedule` (`/admin` → People → **Grant capabilities…**). The private panel lists a schedule only if the caller can view the post channel and any reminder and results channels. If a schedule is missing, check **View Channel** for the caller and Pixel in each destination. If Discord cannot confirm access, try again later. A hidden schedule can still run.
 
 After a deploy that adds `/schedule`, run **`just register dev`** or **`just register prod`** so Discord lists the commands, then grant the capability. No new environment variables: times use `PIXEL_TIMEZONE` (Europe/Amsterdam). The bot needs Send Messages in the target channel, and Send Polls if it will post native polls (attendance polls don't need it).
 
@@ -457,7 +466,7 @@ Pixel opens the building's doors (`/openr open door:`) and the parking gate (`/p
 2. **Give Pixel a key.** In pixel-phone, `just api-key pixel` makes one; add it as `{ id: pixel, key: … }` to pixel-phone's `API_KEYS_YAML` (keeping the `home-assistant` line), push and restart pixel-phone. Put the same key in Pixel's `.env.dev` as `PIXEL_PHONE_API_KEY` and `just secrets-push dev` (Key Vault `pixel-phone-api-key`).
 3. **Point Pixel at pixel-phone.** In Pixel's dev `terraform.tfvars`, set `pixel_phone_queue_url` (`https://pixelphonedevst.queue.core.windows.net/phone-events`) and `pixel_phone_url` (pixel-phone dev's address), and apply. Terraform also sets `AZURE_CLIENT_ID`, so Pixel signs in as its identity. Do step 2 first: the app can't start without the secret once these are set. Locally, set `PIXEL_PHONE_QUEUE_URL`, `PIXEL_PHONE_URL` and `PIXEL_PHONE_API_KEY` in `.env`, `az login`, and make sure your own account has the queue role.
 4. **Pick the channel:** `/admin` → Doorbell → **Set the channel…**. Everyone who can see it sees when someone's at the door and who answered.
-5. **Say who may answer:** `/admin` → Capabilities → **What friends get** → grant `doorbell` (that reaches members too). Revoke it from one person with `/admin` → People. Being an admin is not enough.
+5. **Say who may answer:** `/admin` → Access & permissions → **What friends get** → grant `doorbell` (that reaches members too). Revoke it from one person with `/admin` → People. Being an admin is not enough.
 6. **Check:** the logs say `pixel_phone.reading` at startup. Run pixel-phone's call simulator (or ring the dev number): within about two seconds `pixel_phone.event` and `doorbell.posted` appear and the post shows up with **Answer**. Press it: "You're on it!", and the post says you answered.
 
 | I see… | It means |
@@ -475,6 +484,8 @@ Pixel opens the building's doors (`/openr open door:`) and the parking gate (`/p
 - Phone numbers and message contents are never logged. Who answered is logged as `doorbell.answered`, with their Discord ID and names.
 
 ## Space state
+
+**Currently disabled in code.** The following setup applies only after the feature returns. Existing grants are inactive.
 
 Members with the `spacestate` capability can set the space open or closed with `/spacestate set state:open|close`. Pixel POSTs to the space's state API with the user and token, and expects `SUCCESS` back.
 
@@ -602,7 +613,7 @@ Pixel reads `schedules.yaml`, the parking files and `announcement-routes.yaml` o
 
 **Mirrors from before `pulled.json`:** a push lists a mirror that differs from the share with no record of its pull as `?` and leaves it alone. Run `just pull <env>` once; if you have an edit in a mirror, it shows the diff and asks, and saying no keeps your edit for the next push.
 
-**Edit `members.yaml` by hand** (to delete an entry, say; `/admin` → People → **Change level…** and `/admin` → Capabilities are still quicker for what they cover): `just pull dev`, edit `config/dev/members.yaml`, then `just push dev`. It shows the diff against the share, checks the file with the vault's `admins.yaml` (or your local one, if you're pushing that too) the way Pixel does at startup, and asks. It uploads only if the share's copy hasn't changed since it was read: an admin command in the meantime stops it, so pull again and redo the edit. It reads the file back afterwards. Then run `/admin` → **Reload the access lists** in that env (or let it restart). Before asking, it lists each change as an `access.changed` record (a person's level or capabilities, a level's capabilities, someone removed; a note alone isn't one), and after the upload it sends them to that env's Sentry Logs, like Pixel's own, with `user` set to your Azure account (`azure:<you>`) and `source: just-push`. Without a `SENTRY_DSN` for that env it says so and pushes anyway.
+**Edit `members.yaml` by hand** (to delete an entry, say; `/admin` → People → **Change level…** and `/admin` → Access & permissions are still quicker for what they cover): `just pull dev`, edit `config/dev/members.yaml`, then `just push dev`. It shows the diff against the share, checks the file with the vault's `admins.yaml` (or your local one, if you're pushing that too) the way Pixel does at startup, and asks. It uploads only if the share's copy hasn't changed since it was read: an admin command in the meantime stops it, so pull again and redo the edit. It reads the file back afterwards. Then run `/admin` → **Reload the access lists** in that env (or let it restart). Before asking, it lists each change as an `access.changed` record (a person's level or capabilities, a level's capabilities, someone removed; a note alone isn't one), and after the upload it sends them to that env's Sentry Logs, like Pixel's own, with `user` set to your Azure account (`azure:<you>`) and `source: just-push`. Without a `SENTRY_DSN` for that env it says so and pushes anyway.
 
 The tools that take `dev` or `prod` and load Pixel's config (`just register`, `just command-access`, `just validate-config <env>`, and `just deploy dev`, which validates before it builds) read these files, never the local bot's `config/admins.yaml`, `config/members.yaml` or `config/home-assistant/`. If one is missing they stop and say to run `just pull <env>`. To read other files, set `PIXEL_ADMINS_FILE`, `PIXEL_MEMBERS_FILE` or `PIXEL_HOME_ASSISTANT_DIR` in `.env.<env>`.
 
@@ -840,7 +851,7 @@ Under GDPR, someone can ask what Pixel holds about them, or ask for it to be del
 
 | Where | What | How long |
 | --- | --- | --- |
-| `members.yaml` (and `members.yaml.bak`) | ID, tier, any note, capabilities | Until removed |
+| `members.yaml` (and `members.yaml.bak`) | ID, tier, optional note, grants, revocations and restrictions | Until removed |
 | `admins.yaml` (host file, and Azure Key Vault) | Admin Discord IDs | Until removed |
 | `data/schedules.yaml` | Creator ID and name, channel, scheduled message or poll text | Until the schedule is deleted |
 | `data/attendance.yaml` | Each attendance poll's creator ID, and every voter's ID, display name and answer | A week after the poll closes |

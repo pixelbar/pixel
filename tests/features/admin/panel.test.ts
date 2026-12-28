@@ -309,7 +309,7 @@ describe("people", () => {
 		expect(panel.embeds?.[0]?.title).toBe("Grace");
 		expect(labels(panel)).toEqual([
 			"Change level…",
-			"Grant every capability…",
+
 			"Sync their Discord roles",
 			"Capabilities in detail",
 			"Restrictions…",
@@ -399,12 +399,11 @@ describe("people", () => {
 		expect(record?.capabilities).toEqual(["front-door"]);
 	});
 
-	it("grants everything, syncs roles and shows where each capability comes from", async () => {
+	it("omits blanket grants, syncs roles and shows where each capability comes from", async () => {
 		const t = setup();
 		const panel = replyOf(await t.person(GRACE));
-		const everything = formOf(await t.click(panel, "Grant every capability…"));
-		await t.submit(everything, {});
-		expect(t.store.view.records.get(IDS.member)?.capabilities).toEqual(["front-door", "workshop"]);
+		expect(t.registry.action("admin.grant-all")).toBeUndefined();
+		expect(labels(panel)).not.toContain("Grant every capability…");
 		expect(said(replyOf(await t.click(panel, "Sync their Discord roles")))).toContain(
 			"Role mirroring isn't configured",
 		);

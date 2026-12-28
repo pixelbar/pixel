@@ -413,6 +413,66 @@ describe("buildCore", () => {
 			).toThrow(/Unknown capability required by command "(schedule|spacestate|park|openr)"/);
 		});
 
+		it.each(["ha-admin", "ha-doors", "openr", "ha-switches", "parking", "spacestate"])(
+			"refuses a stale %s grant after a demotion to friend",
+			async (capability) => {
+				const { access, dispatcher } = buildCore(config, silentLogger, nullErrorReporter);
+				await access.apply(
+					{ kind: "set-tier", id: IDS.member, tier: "friend" },
+					actor({ userId: IDS.admin }),
+				);
+				const grant = await runAdmin(dispatcher, "grant", { capability }, person);
+				expect(grant.reply.text).toContain("isn’t available");
+				expect(access.view.records.get(IDS.member)?.capabilities).toEqual([]);
+			},
+		);
+		it("shows only eligible options and refuses tier-wide HA administration", async () => {
+			const { access, dispatcher } = buildCore(config, silentLogger, nullErrorReporter);
+			const admin = actor({ userId: IDS.admin });
+			const friend = { ...person, id: IDS.friend };
+			await access.apply({ kind: "set-tier", id: IDS.friend, tier: "friend" }, admin);
+			const choices = (await runAdmin(dispatcher, "whois", {}, friend)).reply.controls
+				?.flat()
+				.find((c) => c.kind === "select" && c.placeholder === "Grant capabilities…");
+			expect(choices?.kind === "select" && choices.options.map((o) => o.value)).toEqual([
+				"ha-lights",
+				"schedule-posts",
+				"doorbell",
+			]);
+			expect(
+				(await runAdmin(dispatcher, "grant-level", { level: "member", capability: "ha-admin" }))
+					.reply.text,
+			).toContain("isn’t available");
+			expect(access.view.records.get(IDS.friend)?.capabilities).toEqual([]);
+		});
+		it("distinguishes usable, inactive and revoked access even for legacy grants", async () => {
+			const { access, dispatcher } = buildCore(config, silentLogger, nullErrorReporter);
+			const admin = actor({ userId: IDS.admin });
+			const friend = { ...person, id: IDS.friend };
+			await access.apply({ kind: "set-tier", id: IDS.friend, tier: "friend" }, admin);
+			await access.setTierCapabilities(
+				{ tier: "friend", capabilities: ["ha-admin", "schedule-posts", "ha-doors", "spacestate"] },
+				admin,
+			);
+			await access.apply(
+				{ kind: "set-restriction", id: IDS.friend, feature: "feedback", duration: "forever" },
+				admin,
+			);
+			const who = async (userId: string) =>
+				(await dispatcher.dispatch({ actor: actor({ userId }), command: "whoami", args: {} })).reply
+					.embeds?.[0]?.fields;
+			const fields = await who(IDS.friend);
+			expect(fields).toContainEqual({ name: "Active capabilities", value: "schedule-posts" });
+			expect(fields).toContainEqual({ name: "Restrictions", value: "Feedback until lifted" });
+			expect(fields?.find((f) => f.name === "Commands")?.value).toContain("/schedule");
+			expect(fields?.find((f) => f.name === "Commands")?.value).not.toContain("/feedback");
+			expect(JSON.stringify(await who(IDS.admin))).not.toContain("ha-admin");
+			await runAdmin(dispatcher, "grant", { capability: "ha-admin" }, { ...person, id: IDS.admin });
+			expect(JSON.stringify(await who(IDS.admin))).toContain("ha-admin");
+			const detail = JSON.stringify((await runAdmin(dispatcher, "list", {}, friend)).reply);
+			expect(detail).toContain("inactive, needs member");
+			expect(detail).toContain("feature offline");
+		});
 		it("registers the Home Assistant capabilities, so admins can grant them", async () => {
 			const core = buildCore(config, silentLogger, nullErrorReporter);
 			expect(core.capabilities.all().map((c) => c.name)).toEqual([

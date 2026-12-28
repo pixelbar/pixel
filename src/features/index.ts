@@ -171,7 +171,7 @@ export function buildFeatures(deps: FeatureDeps): Feature[] {
 		createEventsFeature({ calendar: deps.calendar, timezone: deps.timezone }),
 		createInfoFeature({ topics: deps.infoTopics }),
 		createWikiFeature({ wiki: deps.wiki, logger: deps.logger }),
-		createWhoamiFeature(),
+		createWhoamiFeature(deps.capabilities),
 		createFeedbackFeature({ sink: deps.feedback }),
 		createSchedulesFeature({
 			store: deps.schedules,

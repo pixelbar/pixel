@@ -1,6 +1,7 @@
 import { highestTier, splitRef, TIER_LABELS, type Tier } from "../../core/access.ts";
 import {
 	type CapabilityRegistry,
+	eligible,
 	heldCapabilities,
 	tierGrantsFor,
 } from "../../core/capabilities.ts";
@@ -12,6 +13,7 @@ import {
 	type GrantTier,
 	MAX_REASON_LENGTH,
 } from "../../core/ports/access-store.ts";
+import { activeRestrictions } from "../../core/restrictions.ts";
 
 /**
  * `/admin` → People → **Grant capabilities…**: who
@@ -38,7 +40,6 @@ export type CapabilityCommandDeps = {
 
 export function createCapabilitySubgroup(deps: CapabilityCommandDeps): SubgroupDefinition {
 	const { access, capabilities } = deps;
-	const names = capabilities.all().map((c) => c.name);
 
 	const capabilityOption = {
 		name: "capability",
@@ -82,6 +83,8 @@ export function createCapabilitySubgroup(deps: CapabilityCommandDeps): SubgroupD
 						`${describe(target)} is a guest, so a capability would do nothing. Make them a member or friend first.`,
 					);
 				}
+				if (!eligible(capabilities.get(name), tier))
+					throw new UserFacingError("That capability isn’t available at this access level.");
 				const record = view.records.get(target.id);
 				if (record && heldCapabilities(record, view.tierCapabilities).includes(name)) {
 					return { text: `${describe(target)} already has ${name}. Nothing changed.` };
@@ -103,55 +106,6 @@ export function createCapabilitySubgroup(deps: CapabilityCommandDeps): SubgroupD
 							fields: [
 								{ name: "Person", value: describe(target) },
 								{ name: "Capability", value: label(name) },
-							],
-						},
-					],
-				};
-			},
-		},
-		{
-			name: "grant-all",
-			description: "Give someone every capability that exists",
-			access: { minTier: "admin" },
-			private: true,
-			options: [
-				{ name: "user", description: "The person", type: "user", required: true },
-				reasonOption,
-			],
-			handler: async ({ args, users, principal }) => {
-				if (names.length === 0) throw new UserFacingError("No capabilities are registered yet.");
-				const target = pickedUser(users);
-				const reason = checkedReason(args.reason);
-				const view = access.view;
-				const tier: Tier = view.discord.get(target.id) ?? "guest";
-				if (tier === "guest") {
-					throw new UserFacingError(
-						`${describe(target)} is a guest, so a capability would do nothing. Make them a member or friend first.`,
-					);
-				}
-				const record = view.records.get(target.id);
-				const held = record ? heldCapabilities(record, view.tierCapabilities) : [];
-				const missing = names.filter((name) => !held.includes(name));
-				if (missing.length === 0) {
-					return { text: `${describe(target)} already has every capability. Nothing changed.` };
-				}
-				await access.apply(
-					{
-						kind: "set-capabilities",
-						id: target.id,
-						grant: missing,
-						...(reason ? { reason } : {}),
-					},
-					principal,
-				);
-				return {
-					embeds: [
-						{
-							title: "Capabilities granted",
-							accent: "positive",
-							fields: [
-								{ name: "Person", value: describe(target) },
-								{ name: "Capabilities", value: missing.map(label).join("\n") },
 							],
 						},
 					],
@@ -219,6 +173,8 @@ export function createCapabilitySubgroup(deps: CapabilityCommandDeps): SubgroupD
 				const level = pickedLevel(args.level);
 				const name = registered(String(args.capability));
 				const reason = checkedReason(args.reason);
+				if (!eligible(capabilities.get(name), level))
+					throw new UserFacingError("That capability isn’t available at this access level.");
 				const held = access.view.tierCapabilities[level];
 				if (held.includes(name)) {
 					return { text: `The ${level} level already has ${name}. Nothing changed.` };
@@ -299,23 +255,52 @@ export function createCapabilitySubgroup(deps: CapabilityCommandDeps): SubgroupD
 				const target = users.user;
 				if (!target) {
 					const view = access.view;
-					// A person can appear under several IDs, so count each record once.
-					const active = [...new Set(view.records.values())].filter(
-						(r) =>
-							highestTier(r.ids.map((ref) => view.discord.get(splitRef(ref).userId) ?? "guest")) !==
-							"guest",
-					);
-					const lines = capabilities.all().map((c) => {
-						const holders = active.filter(
-							(r) => r.capabilities.includes(c.name) && !r.revoked.includes(c.name),
-						).length;
-						const revoked = active.filter((r) => r.revoked.includes(c.name)).length;
-						const level = LEVELS.filter((l) => view.tierCapabilities[l].includes(c.name))
-							.map((l) => REACHES[l])
-							.at(-1);
-						return `**${c.name}**: ${c.description} (${holders} ${holders === 1 ? "person" : "people"}${level ? `, and ${level}` : ""}${revoked > 0 ? `; revoked from ${revoked}` : ""})`;
-					});
-					return { embeds: [{ title: "Capabilities", description: lines.join("\n") }] };
+					// Count people once, even when several accounts share the same record.
+					const people = [...new Set(view.records.values())].map((record) => ({
+						tier: highestTier(
+							record.ids.map((ref) => view.discord.get(splitRef(ref).userId) ?? "guest"),
+						),
+						held: heldCapabilities(record, view.tierCapabilities),
+						record,
+					}));
+					const lines = capabilities
+						.all()
+						.filter((c) => !c.dormant)
+						.map((c) => {
+							const holders = people.filter(
+								(p) => eligible(c, p.tier) && p.held.includes(c.name),
+							).length;
+							const revoked = people.filter((p) => p.record.revoked.includes(c.name)).length;
+							const level = LEVELS.filter(
+								(l) => eligible(c, l) && view.tierCapabilities[l].includes(c.name),
+							)
+								.map((l) => REACHES[l])
+								.at(-1);
+							return `**${c.name}** · ${holders} active${level ? `, granted to ${level}` : ""}${revoked ? `, revoked from ${revoked}` : ""}\n${c.description}`;
+						});
+					const active = people.flatMap((p) => activeRestrictions(p.record.restrictions));
+					return {
+						embeds: [
+							{
+								title: "Access & permissions",
+								description: lines.join("\n"),
+								fields: [
+									{
+										name: "Everyone",
+										value: "Places, attendance votes, Fishbot, feedback and public information",
+									},
+									{
+										name: "Friends and members",
+										value: "Food wishlist, place links and device readings where allowed",
+									},
+									{
+										name: "Restrictions",
+										value: `${active.length} active · ${active.filter((r) => r.until).length} temporary. Manage in People.`,
+									},
+								],
+							},
+						],
+					};
 				}
 
 				logger.info(
@@ -331,16 +316,29 @@ export function createCapabilitySubgroup(deps: CapabilityCommandDeps): SubgroupD
 				const fromLevel = tierGrantsFor(view.tierCapabilities, level).filter(
 					(name) => !held.includes(name) && !revoked.includes(name),
 				);
-				const lines = [
-					...held.map((name) =>
-						capabilities.has(name) ? label(name) : `${name} (not registered, ignored)`,
-					),
-					...fromLevel.map((name) =>
-						capabilities.has(name)
-							? `${label(name)} (from the ${level} level)`
-							: `${name} (from the ${level} level, not registered, ignored)`,
-					),
-				];
+				const lines = [...held, ...fromLevel].map((name) => {
+					const source = fromLevel.includes(name)
+						? view.tierCapabilities.friend.includes(name)
+							? "friend"
+							: "member"
+						: undefined;
+					const def = capabilities.get(name);
+					if (!def)
+						return `${name} (${source ? `from the ${source} level, ` : ""}not registered, ignored)`;
+					const why = def.dormant
+						? "feature offline"
+						: tier !== "guest" && !eligible(def, tier)
+							? `needs ${def.minTier}`
+							: undefined;
+					return [
+						label(name),
+						source ? `(from the ${source} level)` : "",
+						why ? `(inactive, ${why})` : "",
+					]
+						.filter(Boolean)
+						.join(" ");
+				});
+
 				return {
 					embeds: [
 						{

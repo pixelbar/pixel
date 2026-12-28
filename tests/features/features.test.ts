@@ -272,6 +272,16 @@ describe("buildFeatures", () => {
 		]);
 	});
 
+	it("keeps grant menus aligned with every command and action floor", () => {
+		const registry = new CapabilityRegistry(CAPABILITIES);
+		for (const feature of buildFeatures(deps())) {
+			for (const definition of [...(feature.commands ?? []), ...(feature.actions ?? [])]) {
+				const { capability, minTier } = definition.access;
+				if (capability)
+					expect(registry.get(capability), definition.name).toMatchObject({ minTier });
+			}
+		}
+	});
 	it("keeps every command within Discord's 4000-character limit", () => {
 		// Discord counts names, descriptions and choices across a command and everything in it.
 		type Sized = {
@@ -315,13 +325,13 @@ describe("ping", () => {
 
 describe("whoami", () => {
 	it("privately shows the caller's tier and ID", async () => {
-		const cmd = onlyCommand(createWhoamiFeature());
+		const cmd = onlyCommand(createWhoamiFeature(new CapabilityRegistry(CAPABILITIES)));
 		expect(cmd.private).toBe(true);
 		const reply = await cmd.handler(
 			context({ principal: principal("friend", { userId: IDS.friend }) }),
 		);
 		const values = reply.embeds?.[0]?.fields?.map((f) => f.value);
-		expect(values).toEqual(["Friend of Pixelbar", IDS.friend]);
+		expect(values).toEqual(["Friend of Pixelbar", IDS.friend, "None", "None"]);
 	});
 });
 

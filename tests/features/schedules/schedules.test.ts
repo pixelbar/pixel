@@ -376,10 +376,11 @@ describe("parseAnswers", () => {
 });
 
 describe("who may schedule", () => {
-	it("is a member holding schedule-posts; an admin without it, a friend with it and a guest are refused", async () => {
+	it("allows friends and members with a grant and refuses guests and ungranted admins", async () => {
 		const { open, act } = setup();
 		expect((await open()).reply.embeds?.[0]?.title).toBe("Scheduled posts");
-		for (const userId of [IDS.admin, IDS.friend, IDS.guest]) {
+		expect((await open(IDS.friend)).reply.embeds?.[0]?.title).toBe("Scheduled posts");
+		for (const userId of [IDS.admin, IDS.guest]) {
 			expect((await open(userId)).reply.text).toBe(MESSAGES.deniedTier);
 			expect(await act(ACTIONS.home, {}, { userId })).toEqual({
 				kind: "refused",
@@ -399,7 +400,7 @@ describe("who may schedule", () => {
 			expect(action.access).toEqual(
 				action.name === ATTEND_ACTION
 					? { minTier: "guest", restriction: "attendance" }
-					: { minTier: "member", capability: "schedule-posts" },
+					: { minTier: "friend", capability: "schedule-posts" },
 			);
 		}
 		expect((feature.actions ?? []).map((a) => a.name).sort()).toEqual(

@@ -43,6 +43,8 @@ export type KindAttribute = {
 
 /** The capability that lets someone control a kind. It's registered with the others, so a new kind brings its own. */
 export type KindCapability = {
+	/** Minimum for control, independently of a device's read floor. */
+	minTier?: "friend" | "member";
 	/** Starts with "ha-", such as "ha-lights". Never "ha-admin", which is the general one. */
 	name: string;
 	/** 1–100 characters. Shown to admins when granting. */

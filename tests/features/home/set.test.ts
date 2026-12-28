@@ -56,7 +56,7 @@ const PEOPLE = {
 	lights: { id: "100000000000000011", tier: "member", holds: ["ha-lights"] },
 	switches: { id: "100000000000000012", tier: "member", holds: ["ha-switches"] },
 	doors: { id: "100000000000000013", tier: "member", holds: ["ha-doors"] },
-	haAdmin: { id: "100000000000000014", tier: "member", holds: [HA_ADMIN] },
+	haAdmin: { id: "100000000000000014", tier: "admin", holds: [HA_ADMIN] },
 	friendLights: { id: "100000000000000015", tier: "friend", holds: ["ha-lights"] },
 	friendAdmin: { id: "100000000000000016", tier: "friend", holds: [HA_ADMIN] },
 } as const;
@@ -181,6 +181,7 @@ describe("/ha set: who may", () => {
 	});
 
 	it.each<[string, Who, string, string, string]>([
+		["a friend with ha-admin on a friend-floor light", "friendAdmin", "sign", "off", "capability"],
 		["a member with no capability", "plainMember", "lamp", "on", "capability"],
 		["a Pixel admin with no capability", "plainAdmin", "lamp", "on", "capability"],
 		["ha-lights on a switch", "lights", "socket", "on", "capability"],
@@ -239,7 +240,6 @@ describe("/ha set: who may", () => {
 		["ha-admin on a light", "haAdmin", "lamp", "on"],
 		["ha-admin on a switch", "haAdmin", "socket", "on"],
 		["a friend with ha-lights on a friend-floor light", "friendLights", "sign", "on"],
-		["a friend with ha-admin on a friend-floor light", "friendAdmin", "sign", "off"],
 	])("allows %s", async (_label, who, device, state) => {
 		const { set, run } = setup();
 		const result = await set(who, device, state);

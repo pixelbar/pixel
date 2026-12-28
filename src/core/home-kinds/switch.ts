@@ -5,6 +5,7 @@ export const powerSwitch: HomeKind = {
 	description: "A power switch or socket",
 	domains: ["switch"],
 	capability: {
+		minTier: "member",
 		name: "ha-switches",
 		description: "Switch the power switches and sockets on the Home Assistant list on and off",
 	},

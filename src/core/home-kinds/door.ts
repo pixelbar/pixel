@@ -13,6 +13,7 @@ export const door: HomeKind = {
 	minTier: "member",
 	warnStates: ["jammed"],
 	capability: {
+		minTier: "member",
 		name: "ha-doors",
 		description: "Lock and unlock the doors on the Home Assistant list",
 	},

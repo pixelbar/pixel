@@ -1,3 +1,5 @@
+import { type Tier, tierAtLeast } from "./access.ts";
+import { HA_ADMIN } from "./home-access.ts";
 import type { Logger } from "./logger.ts";
 import type { AccessView, MemberRecord, MemberTier, TierGrants } from "./ports/access-store.ts";
 import type { ErrorReporter } from "./ports/error-reporter.ts";
@@ -20,7 +22,15 @@ export const CAPABILITY_NAME = /^[a-z][a-z0-9-]{0,31}$/;
 /** Discord shows at most 25 choices for an option, and admins pick from them. */
 export const MAX_REGISTERED_CAPABILITIES = 25;
 
+/** Used by grant menus and access summaries. The dispatcher still checks each action. */
+export function eligible(capability: CapabilityDefinition | undefined, tier: Tier): boolean {
+	return !!capability && !capability.dormant && tierAtLeast(tier, capability.minTier ?? "friend");
+}
+
 export type CapabilityDefinition = {
+	minTier?: Exclude<Tier, "guest">;
+	/** Retain stored grants while the feature is offline. */
+	dormant?: boolean;
 	name: string;
 	/** 1–100 characters. Shown to admins when granting. */
 	description: string;
@@ -75,7 +85,8 @@ export class CapabilityRegistry {
 export function tierGrantsFor(grants: TierGrants, level: MemberTier): string[] {
 	if (level === "guest") return [];
 	const reached = level === "member" ? [...grants.friend, ...grants.member] : grants.friend;
-	return [...new Set(reached)];
+	// Even an admin must have an individual grant. Ignore legacy level grants.
+	return [...new Set(reached)].filter((name) => name !== HA_ADMIN);
 }
 
 /**

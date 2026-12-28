@@ -112,6 +112,7 @@ Rules that bite:
 - `name` is what people type: lowercase words joined by `-`, up to 32 characters.
 - `entity` must match the kind's domain (`light.*`, `switch.*`, `lock.*`, `sensor.*` / `binary_sensor.*`).
 - Omit `actions` (or use `[]`) for read-only.
+- A friend may read a switch set to `friend`. Switching it still needs membership and a grant.
 - Doors are member-only. `minTier: friend` on a door is refused. Doors only accept `lock` and `unlock` (not `open`).
 - At most 200 devices.
 
@@ -123,7 +124,7 @@ just validate-config
 
 `/admin` → **Reload the access lists** (or restart). The reply says how many devices are allowed and names any entity Home Assistant does not know (a typo). `/ha` shows the ones your tier may see.
 
-Grant capabilities before anyone can change something: `/admin` → People → **Grant capabilities…** (or `ha-switches`, `ha-doors`, `ha-admin`), or to everyone at a level with `/admin` → Capabilities → **What friends get** / **What members get**. Being a Pixel admin gives none.
+Use `/admin` → **People** → **Grant capabilities…**. Friends can receive `ha-lights`. Members can also receive `ha-switches` and `ha-doors`. The broader `ha-admin` only works for an admin with a personal grant. Use **Access & permissions** to review level grants.
 
 ### 7. Try an action on the test instance
 
