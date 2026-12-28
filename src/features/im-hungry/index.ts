@@ -80,32 +80,28 @@ const button = (
 	...(disabled ? { disabled: true } : {}),
 });
 
-function formatPlaces(places: readonly Place[], viewerRef: string): string {
-	if (places.length === 0) return "No places yet. Add somewhere good to eat near the space.";
-
-	const lines: string[] = [];
+// Truncating the ranked list hid notes and links. Keep each place together
+// and reserve room for the notice and titles in the 6,000-character reply.
+function placePages(places: readonly Place[], viewerRef: string): string[] {
+	if (!places.length) return ["No places yet. Add somewhere good to eat near the space."];
+	const pages: string[] = [];
+	let page = "";
 	for (const place of places) {
 		const votes = place.voters.length;
 		const you = place.voters.some((v) => v.ref === viewerRef) ? " · you voted" : "";
 		const head = `• **${escapeMarkdown(place.name)}** · ${votes} vote${votes === 1 ? "" : "s"}${you}`;
-		lines.push(head);
+		const lines = [head];
 		if (place.note) lines.push(`  ${escapeMarkdown(place.note)}`);
 		if (place.link) lines.push(`  ${escapeMarkdown(place.link)}`);
+		const entry = lines.join("\n");
+		if (page.length + 1 + entry.length > 4000) {
+			pages.push(page);
+			page = "";
+		}
+		page += (page ? "\n" : "") + entry;
 	}
-
-	const maxLength = 4000;
-	const joined = lines.join("\n");
-	if (joined.length <= maxLength) return joined;
-
-	let result = "";
-	let included = 0;
-	const placeCount = places.length;
-	for (const line of lines) {
-		if (result.length + line.length + 1 + 50 > maxLength) break;
-		result += (result ? "\n" : "") + line;
-		if (line.startsWith("• ")) included++;
-	}
-	return `${result}\n\n…and ${placeCount - included} more.`;
+	pages.push(page);
+	return pages;
 }
 
 function placeOption(place: Place, description?: string): ChoiceOption {
@@ -123,13 +119,6 @@ function selectable(places: readonly Place[]): Place[] {
 
 function clearKey(id: string): string {
 	const digest = createHash("sha256").update(`place\n${id}`, "utf8").digest("base64url");
-	return digest.slice(0, CLEAR_KEY_LEN);
-}
-
-function listSnapshot(ids: readonly string[]): string {
-	const digest = createHash("sha256")
-		.update(`places\n${[...ids].sort().join("\n")}`, "utf8")
-		.digest("base64url");
 	return digest.slice(0, CLEAR_KEY_LEN);
 }
 
@@ -277,12 +266,14 @@ export function createImHungryFeature(deps: ImHungryDeps): Feature {
 		}
 	};
 
-	function createPanel(notice: string[], principal: Principal): Reply {
+	function createPanel(notice: string[], principal: Principal, page = 0): Reply {
 		const places = deps.store.ranked();
 		const admin = isAdmin(principal);
 		const ref = actorRef(principal);
 		const votable = selectable(places.filter((place) => !place.voters.some((v) => v.ref === ref)));
 
+		const rankedPages = placePages(places, ref);
+		const current = Math.min(Math.max(0, page), rankedPages.length - 1);
 		const embeds: Embed[] = [
 			{
 				title: "I'm hungry",
@@ -293,8 +284,11 @@ export function createImHungryFeature(deps: ImHungryDeps): Feature {
 				accent: "brand",
 			},
 			{
-				title: "Places",
-				description: formatPlaces(places, ref),
+				title:
+					rankedPages.length === 1
+						? "Places"
+						: `Places · Page ${current + 1} of ${rankedPages.length}`,
+				description: rankedPages[current] ?? "",
 				accent: "neutral",
 			},
 		];
@@ -330,7 +324,9 @@ export function createImHungryFeature(deps: ImHungryDeps): Feature {
 			controls.push([button("Admin tools…", ACTIONS.adminTools)]);
 		}
 
-		controls.push([button("Refresh", ACTIONS.home)]);
+		const navigation =
+			rankedPages.length > 1 ? pagingRow(ACTIONS.home, current, rankedPages.length) : [];
+		controls.push([...navigation, button("Refresh", ACTIONS.home, { page: current })]);
 
 		return {
 			embeds,
@@ -354,6 +350,7 @@ export function createImHungryFeature(deps: ImHungryDeps): Feature {
 		}
 	}
 
+	// Place names are private form input. Log only the event and actor for list changes.
 	function votePlace(principal: Principal, placeId: string, logger: Logger): string {
 		usable();
 		const place = deps.store.find(placeId);
@@ -369,7 +366,6 @@ export function createImHungryFeature(deps: ImHungryDeps): Feature {
 		logger.info(
 			{
 				event: "im_hungry.voted",
-				place: place.name,
 				...actorLogFields(principal),
 			},
 			"voted for a place",
@@ -439,7 +435,6 @@ export function createImHungryFeature(deps: ImHungryDeps): Feature {
 			logger.info(
 				{
 					event: "im_hungry.voted",
-					place: target.name,
 					...actorLogFields(principal),
 				},
 				"voted for an existing place while adding",
@@ -823,12 +818,7 @@ export function createImHungryFeature(deps: ImHungryDeps): Feature {
 			private: true,
 			controls: [
 				[
-					button(
-						"Yes, empty the list",
-						ACTIONS.empty,
-						{ snapshot: listSnapshot(places.map((p) => p.id)) },
-						"danger",
-					),
+					button("Yes, empty the list", ACTIONS.empty, { snapshot: deps.store.revision }, "danger"),
 					button("Cancel", ACTIONS.adminTools),
 				],
 			],
@@ -855,8 +845,8 @@ export function createImHungryFeature(deps: ImHungryDeps): Feature {
 	});
 
 	const actions: ActionDefinition[] = [
-		action(ACTIONS.home, [], (ctx) => ({
-			reply: createPanel([], ctx.principal),
+		action(ACTIONS.home, [pageArg], (ctx) => ({
+			reply: createPanel([], ctx.principal, Number(ctx.args.page ?? 0)),
 		})),
 
 		action(ACTIONS.adminTools, [], (ctx) => ({
@@ -919,6 +909,7 @@ export function createImHungryFeature(deps: ImHungryDeps): Feature {
 
 			usable();
 			const notices: string[] = [];
+			let removed = 0;
 			const ref = actorRef(ctx.principal);
 
 			for (const key of keys) {
@@ -933,10 +924,10 @@ export function createImHungryFeature(deps: ImHungryDeps): Feature {
 					notices.push(`⚠️ **${escapeMarkdown(option.name)}** is no longer yours to clear.`);
 					continue;
 				}
+				removed++;
 				ctx.logger.info(
 					{
 						event: result.placeRemains ? "im_hungry.unvoted" : "im_hungry.place_removed",
-						place: option.name,
 						...actorLogFields(ctx.principal),
 					},
 					result.placeRemains
@@ -950,7 +941,17 @@ export function createImHungryFeature(deps: ImHungryDeps): Feature {
 				);
 			}
 
-			return { reply: await onPanel(ctx.principal, () => notices) };
+			// Long receipts can exceed the combined embed limit after votes have
+			// already been saved. Leave 4,000 characters for places plus title space.
+			if (notices.join("\n").length > 1900) {
+				return {
+					reply: createPanel(
+						[`Removed ${removed} votes. Skipped ${keys.length - removed}.`],
+						ctx.principal,
+					),
+				};
+			}
+			return { reply: createPanel(notices, ctx.principal) };
 		}),
 
 		action(ACTIONS.removeAdminPick, [pageArg], (ctx) => ({
@@ -979,7 +980,6 @@ export function createImHungryFeature(deps: ImHungryDeps): Feature {
 			ctx.logger.info(
 				{
 					event: "im_hungry.place_removed_admin",
-					place: existing.name,
 					...actorLogFields(ctx.principal),
 				},
 				"removed a place (admin)",
@@ -1004,7 +1004,7 @@ export function createImHungryFeature(deps: ImHungryDeps): Feature {
 			usable();
 			const snapshot = String(ctx.args.snapshot || "");
 			const places = deps.store.places();
-			if (snapshot !== listSnapshot(places.map((p) => p.id))) {
+			if (snapshot !== deps.store.revision) {
 				return {
 					reply: emptyConfirmPanel(ctx.principal, "The list changed. Confirm emptying it again."),
 				};

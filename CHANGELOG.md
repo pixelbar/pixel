@@ -24,6 +24,8 @@ Until 1.0.0, releases stay on 0.x: `Added` bumps minor, `Fixed`/`Changed` (and t
 
 ### Fixed
 
+- **`/im-hungry`** now pages through complete places, summarizes long vote removals, rejects changes that would prevent a reload, and asks admins to reconfirm after list changes. Logs omit submitted place names.
+
 - **Terraform PR checks** now validate without Azure credentials. Stateful checks require protected `main`, separate planning identities and environment approval. Maintainers must [migrate permissions](docs/runbook.md#terraform-plan-migration) before enabling them (#263).
 
 - **Discord role sync** keeps an admin's level change across restarts until Discord confirms it for every linked account. The private admin panel flags pending changes. Before upgrading with two-way sync enabled, reconcile any old failed pushes using the [runbook](docs/runbook.md#role-sync-recovery) (#262).

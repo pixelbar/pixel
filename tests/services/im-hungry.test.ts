@@ -21,6 +21,27 @@ describe("ImHungryStore", () => {
 		return new ImHungryStore({ logger: silentLogger, ...(file ? { file } : {}) });
 	}
 
+	it("keeps a full list readable when a place or vote exceeds the load limits", () => {
+		const file = join(mkdtempSync(join(tmpdir(), "hungry-")), "places.yaml");
+		const voters = Array.from({ length: 200 }, (_, i) => ({ ref: `discord:${i}`, name: "Member" }));
+		const places = Array.from({ length: 500 }, (_, i) => ({
+			id: String(i),
+			name: String(i),
+			addedAt: NOW.toISOString(),
+			addedBy: alice,
+			voters: i === 0 ? [alice, ...voters.slice(1)] : [alice],
+		}));
+		const original = JSON.stringify({ places });
+		writeFileSync(file, original);
+		const store = setup(file);
+		expect(store.problem).toBeUndefined();
+		expect(() => store.add("Extra", bob, NOW)).toThrow(/500 places/);
+		expect(() => store.vote("0", bob)).toThrow(/200 votes/);
+		expect(store.places()).toHaveLength(500);
+		expect(store.find("0")?.voters).toHaveLength(200);
+		expect(readFileSync(file, "utf8")).toBe(original);
+	});
+
 	describe("add and vote", () => {
 		it("adds a place with the adder as the first voter", () => {
 			const store = setup();

@@ -1,7 +1,9 @@
+import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { parse, stringify } from "yaml";
 import { z } from "zod";
+import { UserFacingError } from "../core/errors.ts";
 import type { Logger } from "../core/logger.ts";
 
 /**
@@ -63,6 +65,14 @@ export class ImHungryStore {
 	readonly #file: string | undefined;
 	readonly #logger: Logger;
 	#places: Place[] = [];
+	// Names can be reused. Invalidate pending empty-list confirmations after
+	// every successful mutation and on restart, even for identical replacements.
+	#revision = randomUUID();
+
+	get revision(): string {
+		return this.#revision;
+	}
+
 	/** Why the file can't be used, if it can't. */
 	readonly problem: string | undefined;
 
@@ -239,19 +249,26 @@ export class ImHungryStore {
 	}
 
 	#save(places: Place[]): void {
+		const data =
+			places.length > 0
+				? {
+						places: places.map((place) => ({
+							...place,
+							addedAt: place.addedAt.toISOString(),
+						})),
+					}
+				: {};
+		// A file outside the loader's limits makes the whole list unreadable on restart.
+		// Check the serialized shape before changing either disk or memory.
+		if (!fileSchema.safeParse(data).success) {
+			throw new UserFacingError(
+				"Cannot save this change. Check the place details and limits (500 places, 200 votes per place).",
+			);
+		}
 		if (this.#file) {
 			try {
 				mkdirSync(dirname(this.#file), { recursive: true });
 				const temp = `${this.#file}.tmp`;
-				const data =
-					places.length > 0
-						? {
-								places: places.map((place) => ({
-									...place,
-									addedAt: place.addedAt.toISOString(),
-								})),
-							}
-						: {};
 				writeFileSync(temp, HEADER + stringify(data));
 				renameSync(temp, this.#file);
 			} catch (error) {
@@ -263,5 +280,6 @@ export class ImHungryStore {
 			}
 		}
 		this.#places = places;
+		this.#revision = randomUUID();
 	}
 }

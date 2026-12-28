@@ -1,7 +1,7 @@
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { actorRef, type Principal } from "../../../src/core/access.ts";
 import type { Args } from "../../../src/core/command.ts";
 import { silentLogger } from "../../../src/core/logger.ts";
@@ -241,6 +241,12 @@ describe("/im-hungry", () => {
 		expect(yes).toBeDefined();
 		const snapshot = String(yes?.call.args?.snapshot ?? "");
 
+		store.unvote("One", actorRef(alice));
+		store.add("One", { ref: actorRef(bob), name: "Bob" }, NOW);
+		const replaced = replyOf(await act("im-hungry.empty", { snapshot }, admin));
+		expect(main(replaced)).toContain("changed");
+		expect(store.find("One")?.addedBy.ref).toBe(actorRef(bob));
+
 		store.add("Two", { ref: actorRef(bob), name: "Bob" }, NOW);
 		const stale = replyOf(await act("im-hungry.empty", { snapshot }, admin));
 		expect(stale.embeds?.[0]?.title).toBe("Empty places list");
@@ -389,8 +395,36 @@ describe("/im-hungry", () => {
 		).toContain("no longer yours");
 	});
 
-	it("truncates a very long places list", async () => {
-		const { run, store } = setup();
+	it("keeps bulk removal receipts within the combined embed limit and names out of logs", async () => {
+		const { act, store } = setup();
+		const info = vi.spyOn(silentLogger, "info");
+		try {
+			for (let i = 0; i < 25; i++) {
+				const name = `PrivatePlace${i}`.padEnd(90, "a");
+				store.add(name, { ref: actorRef(bob), name: "Bob" }, NOW, { note: "b".repeat(75) });
+				await act("im-hungry.vote", { name }, alice);
+			}
+			const pick = replyOf(await act("im-hungry.clear-mine-pick", {}, alice));
+			const places = select(pick, "Which votes would you like to remove")
+				.options.map((o) => o.value)
+				.join(", ");
+			const reply = replyOf(await act("im-hungry.clear-mine-confirm", { places }, alice));
+			expect(main(reply)).toContain("Removed 25 votes");
+			expect(
+				reply.embeds?.reduce(
+					(total, e) => total + (e.title?.length ?? 0) + (e.description?.length ?? 0),
+					0,
+				),
+			).toBeLessThanOrEqual(6000);
+			expect(info).toHaveBeenCalled();
+			expect(JSON.stringify(info.mock.calls)).not.toContain("PrivatePlace");
+		} finally {
+			info.mockRestore();
+		}
+	});
+
+	it("pages through complete ranked entries even after voting", async () => {
+		const { run, store, act } = setup();
 		for (let i = 0; i < 80; i++) {
 			store.add(
 				`Very Long Place Name Number ${i} With Extra Words`,
@@ -402,9 +436,23 @@ describe("/im-hungry", () => {
 				},
 			);
 		}
-		const reply = await run({}, alice);
-		expect(placesSection(reply)).toContain("…and");
-		expect(placesSection(reply)).toContain("more");
+		let reply = await run({}, alice);
+		const names: string[] = [];
+		for (let page = 0; page < 80; page++) {
+			const body = placesSection(reply);
+			expect(body.length).toBeLessThanOrEqual(4000);
+			const lines = body.split("\n");
+			for (let i = 0; i < lines.length; i += 3) {
+				names.push(lines[i] ?? "");
+				expect(lines[i + 1]).toContain("cuisine");
+				expect(lines[i + 2]).toContain("maps");
+			}
+			const next = controlsOf(reply).find((c) => c.kind === "button" && c.label === "Next ›");
+			if (next?.kind !== "button" || next.disabled) break;
+			reply = replyOf(await act(next.call.action, { page: Number(next.call.args?.page) }, alice));
+		}
+		expect(names).toHaveLength(80);
+		for (const [i, place] of store.ranked().entries()) expect(names[i]).toContain(place.name);
 	});
 
 	it("shows similar panel options for places already voted", async () => {
