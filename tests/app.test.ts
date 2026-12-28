@@ -10,6 +10,7 @@ import { silentLogger } from "../src/core/logger.ts";
 import { nullErrorReporter } from "../src/core/ports/error-reporter.ts";
 import { DOORBELL_CAPABILITY } from "../src/features/doorbell/index.ts";
 import { FOOD_CAPABILITY } from "../src/features/food/index.ts";
+import { IM_HUNGRY_CAPABILITY } from "../src/features/im-hungry/index.ts";
 import { OPENR_CAPABILITY } from "../src/features/openr/index.ts";
 import { PARKING_CAPABILITY } from "../src/features/parking/index.ts";
 import { SCHEDULE_CAPABILITY } from "../src/features/schedules/index.ts";
@@ -318,6 +319,7 @@ describe("buildCore", () => {
 			PARKING_CAPABILITY,
 			OPENR_CAPABILITY,
 			FOOD_CAPABILITY,
+			IM_HUNGRY_CAPABILITY,
 			DOORBELL_CAPABILITY,
 		];
 		const person = { id: IDS.member, displayName: "Grace", handle: "grace", isBot: false };
@@ -340,6 +342,7 @@ describe("buildCore", () => {
 				"parking",
 				"openr",
 				"food-wishlist",
+				"im-hungry",
 				"doorbell",
 			]);
 			const listed = await runAdmin(core.dispatcher, "list", {});
