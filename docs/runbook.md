@@ -133,6 +133,22 @@ Shape: `https://discord.com/oauth2/authorize?client_id=<DISCORD_APP_ID>&scope=bo
 
 ## Access lists
 
+### Feature restrictions
+
+In `/admin` → **People** → **Look someone up…** → **Restrictions…**, choose a feature and a duration. Choose **Lift restriction** to restore normal access. A new duration replaces the old one. An optional reason goes to the audit log. Keep personal details out.
+
+```yaml
+# On a person in members.yaml, including a guest
+restrictions:
+  - feature: fishbot
+    until: "2030-01-08T12:00:00Z"
+  - feature: attendance
+```
+
+The other names are `feedback`, `im-hungry` and `food`. Pixel ignores expired entries and clears them on the next restriction edit for that person. Look for `access.changed` and `set-restriction`. Before rolling back to a build without this field, lift restrictions and remove any remaining `restrictions` keys. Older builds reject them.
+
+### Managing access
+
 Tiers come from two files: `config/admins.yaml` (hand-edited) and `config/members.yaml` (changed by admin commands, and safe to edit by hand). Read [`identity-and-access.md`](identity-and-access.md) before changing either.
 
 **Add or change a member or friend (the normal way):**

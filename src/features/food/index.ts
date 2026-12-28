@@ -31,7 +31,11 @@ export const FOOD_CAPABILITY: CapabilityDefinition = {
 	description: "Manage the hackerspace's food wishlist",
 };
 
-const ACCESS = { minTier: "member" as const, capability: FOOD_CAPABILITY.name };
+const ACCESS = {
+	restriction: "food" as const,
+	minTier: "member" as const,
+	capability: FOOD_CAPABILITY.name,
+};
 
 /** Items on one page of a select (Discord shows at most 25). */
 export const PAGE_SIZE = UI_LIMITS.options;

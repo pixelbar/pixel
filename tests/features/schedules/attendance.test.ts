@@ -428,7 +428,7 @@ describe("voting", () => {
 		const t = setup();
 		expect(t.polls.action.name).toBe(ATTEND_ACTION);
 		expect(t.polls.action.access).toEqual(ATTEND_ACCESS);
-		expect(ATTEND_ACCESS).toEqual({ minTier: "guest" });
+		expect(ATTEND_ACCESS).toEqual({ minTier: "guest", restriction: "attendance" });
 	});
 
 	it("records the clicker by ID, answers privately, and updates the message", async () => {

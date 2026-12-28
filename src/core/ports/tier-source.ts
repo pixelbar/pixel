@@ -1,4 +1,5 @@
 import type { PlatformActor, Tier } from "../access.ts";
+import type { Restriction } from "../restrictions.ts";
 
 /**
  * Something that can vouch for an actor's tier: phase 1 has only the access
@@ -7,5 +8,6 @@ import type { PlatformActor, Tier } from "../access.ts";
  */
 export type TierSource = {
 	name: string;
+	restrictionsFor?(actor: PlatformActor): readonly Restriction[];
 	tierFor(actor: PlatformActor): Promise<Tier | null>;
 };

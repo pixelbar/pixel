@@ -82,6 +82,40 @@ describe("buildCore", () => {
 
 	afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
+	it("checks guest restrictions on commands, help, forms, suggestions and old attendance buttons", async () => {
+		const { access, dispatcher } = buildCore(config, silentLogger, nullErrorReporter);
+		const guest = actor({ userId: IDS.guest });
+		const admin = actor({ userId: IDS.admin });
+		for (const feature of ["feedback", "attendance", "fishbot"] as const)
+			await access.apply(
+				{ kind: "set-restriction", id: guest.userId, feature, duration: 1 },
+				admin,
+			);
+		const command = { actor: guest, command: "feedback", args: {} };
+		expect((await dispatcher.dispatch(command)).reply.text).toBe(MESSAGES.deniedTier);
+		expect(JSON.stringify(await dispatcher.prepareForm(command))).toContain(MESSAGES.deniedTier);
+		const help = async () =>
+			JSON.stringify((await dispatcher.dispatch({ ...command, command: "help" })).reply);
+		expect(await help()).not.toContain("/feedback");
+		expect(
+			await dispatcher.suggest({
+				actor: guest,
+				command: "fishbot",
+				subcommand: "say",
+				option: "phrase",
+				typed: "fish",
+				args: {},
+			}),
+		).toEqual([]);
+		const result = await dispatcher.act({ actor: guest, action: "schedule.attend", args: {} });
+		expect(result).toMatchObject({ kind: "refused", reply: { text: MESSAGES.deniedTier } });
+		const now = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 86_400_001);
+		try {
+			expect(await help()).toContain("/feedback");
+		} finally {
+			now.mockRestore();
+		}
+	});
 	it.each([
 		[IDS.admin, true],
 		[IDS.member, false],

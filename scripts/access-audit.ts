@@ -8,10 +8,11 @@
  */
 import { checkPendingRoles, parseAdmins, parseMembers } from "../src/services/access-config.ts";
 
-type Summary = { tier: string; capabilities: string[]; revoked: string[] };
+type Summary = { tier: string; capabilities: string[]; revoked: string[]; restrictions?: string[] };
 
 export type AuditEntry = {
 	kind:
+		| "set-restriction"
 		| "set-tier"
 		| "set-capabilities"
 		| "remove"
@@ -23,12 +24,21 @@ export type AuditEntry = {
 	after: Summary | { capabilities: string[] } | { admin: boolean } | null;
 };
 
-type Person = { ids: string[]; tier: string; capabilities?: string[]; revoked?: string[] };
+type Person = {
+	ids: string[];
+	tier: string;
+	capabilities?: string[];
+	revoked?: string[];
+	restrictions?: { feature: string; until?: string | undefined }[];
+};
 
 const summarise = (p: Person): Summary => ({
 	tier: p.tier,
 	capabilities: p.capabilities ?? [],
 	revoked: p.revoked ?? [],
+	...(p.restrictions
+		? { restrictions: p.restrictions.map((r) => `${r.feature}@${r.until ?? "forever"}`).sort() }
+		: {}),
 });
 const sameList = (a: readonly string[], b: readonly string[]) =>
 	a.length === b.length && a.every((x, i) => x === b[i]);
@@ -53,6 +63,8 @@ export function membersAudit(before: string | undefined, after: string): AuditEn
 		const b = summarise(prior);
 		if (b.tier !== a.tier)
 			out.push({ kind: "set-tier", target: targetOf(person.ids), before: b, after: a });
+		else if (!sameList(b.restrictions ?? [], a.restrictions ?? []))
+			out.push({ kind: "set-restriction", target: targetOf(person.ids), before: b, after: a });
 		else if (!sameList(b.capabilities, a.capabilities) || !sameList(b.revoked, a.revoked))
 			out.push({ kind: "set-capabilities", target: targetOf(person.ids), before: b, after: a });
 	}
@@ -112,7 +124,7 @@ const show = (side: AuditEntry["before"]) => {
 	const caps = side.capabilities.length > 0 ? side.capabilities.join(",") : "no capabilities";
 	if (!("tier" in side)) return caps;
 	const revoked = side.revoked.length > 0 ? `; revoked ${side.revoked.join(",")}` : "";
-	return `${side.tier} (${caps}${revoked})`;
+	return `${side.tier} (${caps}${revoked}${side.restrictions?.length ? `; restricted ${side.restrictions.join(", ")}` : ""})`;
 };
 
 /** One line for the push summary. */

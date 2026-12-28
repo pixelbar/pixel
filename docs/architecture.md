@@ -154,6 +154,7 @@ type Feature = {
 ### Pieces of the core
 
 - **Registry** collects features. It refuses to register a command or an action without `access.minTier` and refuses duplicate names.
+- **Feature restrictions** live on the person in `members.yaml`. The dispatcher checks them on every interaction, including guest actions. See [the decision flow](identity-and-access.md#feature-restrictions).
 - **IdentityService** asks each `TierSource` for a tier and keeps the highest. Phase 1 has only the config source.
 - **Dispatcher** handles each command in order:
   1. rate-limit, which is cheap and protects the tier sources

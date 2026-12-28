@@ -25,7 +25,11 @@ export const IM_HUNGRY_CAPABILITY: CapabilityDefinition = {
 	description: "Suggest and vote on places to eat near the hackerspace",
 };
 
-const ACCESS = { minTier: "member" as const, capability: IM_HUNGRY_CAPABILITY.name };
+const ACCESS = {
+	restriction: "im-hungry" as const,
+	minTier: "member" as const,
+	capability: IM_HUNGRY_CAPABILITY.name,
+};
 
 /** Places on one page of a select (Discord shows at most 25). */
 export const PAGE_SIZE = UI_LIMITS.options;

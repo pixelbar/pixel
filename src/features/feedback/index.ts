@@ -33,7 +33,7 @@ export function createFeedbackFeature({ sink, limiter }: FeedbackDeps): Feature 
 				name: "feedback",
 				description:
 					"Send feedback to Pixel's maintainers. Your message and username may be made public",
-				access: { minTier: "guest" },
+				access: { minTier: "guest", restriction: "feedback" },
 				private: true,
 				options: [
 					{

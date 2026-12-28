@@ -1,3 +1,4 @@
+import type { RestrictedFeature, Restriction } from "./restrictions.ts";
 /**
  * Tiers, from least to most privileged. Order matters: a higher tier includes
  * everything a lower tier can do. See docs/identity-and-access.md.
@@ -21,6 +22,7 @@ export type Platform = "discord";
 export type Access = {
 	/** Required on every command; there is deliberately no default. */
 	minTier: Tier;
+	restriction?: RestrictedFeature;
 	/** Where the command may run. Omitted means everywhere. */
 	contexts?: readonly ChatContext[];
 	/**
@@ -47,6 +49,7 @@ export type PlatformActor = {
 /** An actor whose tier and capabilities have been resolved by the IdentityService. */
 export type Principal = PlatformActor & {
 	tier: Tier;
+	restrictions?: readonly Restriction[];
 	/** Granted capabilities. Always empty for a guest. */
 	capabilities: readonly string[];
 };
@@ -99,7 +102,7 @@ export function highestTier(tiers: Iterable<Tier>): Tier {
 
 export type AccessDecision =
 	| { allowed: true }
-	| { allowed: false; reason: "tier" | "context" | "capability" };
+	| { allowed: false; reason: "tier" | "context" | "capability" | "restriction" };
 
 /** Both the tier and, if the command names one, the capability must hold. */
 export function checkAccess(access: Access, principal: Principal): AccessDecision {
@@ -107,6 +110,8 @@ export function checkAccess(access: Access, principal: Principal): AccessDecisio
 	if (access.contexts && !access.contexts.includes(principal.chat)) {
 		return { allowed: false, reason: "context" };
 	}
+	if (access.restriction && principal.restrictions?.some((r) => r.feature === access.restriction))
+		return { allowed: false, reason: "restriction" };
 	if (access.capability !== undefined) {
 		// A guest has no valid tier, so a capability on its own gets them nowhere.
 		if (principal.tier === "guest") return { allowed: false, reason: "tier" };

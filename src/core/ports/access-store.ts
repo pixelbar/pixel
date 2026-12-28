@@ -1,4 +1,5 @@
 import type { PlatformActor, Tier } from "../access.ts";
+import type { RestrictedFeature, Restriction } from "../restrictions.ts";
 
 /**
  * Who is a member or friend, and what extra capabilities they have. Access is
@@ -21,6 +22,7 @@ export type MemberRecord = {
 	 */
 	ids: readonly string[];
 	tier: MemberTier;
+	restrictions?: readonly Restriction[];
 	/** All linked accounts must be reconciled for this revision before role imports resume. */
 	pendingRoles?: { revision: string; tiers: readonly GrantTier[] };
 	/** Free text for humans. Never logged or sent anywhere. */
@@ -62,6 +64,13 @@ export type AccessView = {
 };
 
 export type AccessChange =
+	| {
+			kind: "set-restriction";
+			id: string;
+			feature: RestrictedFeature;
+			duration: "lift" | "forever" | 1 | 7 | 30;
+			reason?: string;
+	  }
 	/**
 	 * Sets (or creates) someone's tier, keeping their note and capabilities. `defaultNote`
 	 * is written only when the entry in the file, as read for this change, has no note, so
