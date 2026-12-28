@@ -326,7 +326,8 @@ Changes that are hard to undo ask first. Changes to a person's level or capabili
 
 One person's level, capabilities and Discord roles. **Look someone up…** asks who, then shows their level, where it comes from, what they hold and their roles.
 
-- **Change level…**: make them a member, a friend or a guest. Guest keeps their entry but gives no access. Admins can't be changed from Discord.
+- **Restrictions…** limits one feature for 24 hours, 7 days, 30 days or until lifted. Pick **Lift restriction** to end it early. This works for guests too.
+- **Change level…**: make them a member, a friend or a guest. Guests keep access to community features. Admins can't be changed from Discord.
 - **Grant capabilities…** and **Revoke capabilities…**: menus of the capabilities they don't hold, and the ones they do. Revoking one they get from their level takes it away from them alone. Pixel DMs them about a grant or revoke.
 - **Grant every capability…**: every capability in one change.
 - **Sync their Discord roles**: sets their roles to match their level.
