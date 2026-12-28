@@ -9,6 +9,8 @@ Until 1.0.0, releases stay on 0.x: `Added` bumps minor, `Fixed`/`Changed` (and t
 
 ## [Unreleased]
 
+## [0.30.0] - 2026-12-28
+
 ### Added
 
 - **`/im-hungry`** (#292, Sentry PIXEL-2T). Members with the `im-hungry` capability get a private panel of places to eat near the hackerspace: add a name with an optional note and http(s) link, vote once per place (toggle off with **Remove my vote…**), and see the list sorted by votes then name. Near-duplicate names offer voting for the existing entry first. The last vote removed drops the place; admins can remove any place or empty the list. Distinct from `/food` (snacks in the space). Saved in `data/im-hungry.yaml` (safe to delete). Grant the capability after deploy and re-register Discord commands (`just register`, a Release, or `just deploy dev`).
@@ -494,7 +496,8 @@ Phase 1 as shipped on `main` through 2026-10-09. Item dates are merge or commit 
 - Sentry traces, profiles, sessions and runtime metrics (2026-10-08, #69).
 - Infra overview with Azure and GitHub diagrams (2026-10-09, #75).
 
-[Unreleased]: https://github.com/pixelbar/pixel/compare/v0.29.0...HEAD
+[Unreleased]: https://github.com/pixelbar/pixel/compare/v0.30.0...HEAD
+[0.30.0]: https://github.com/pixelbar/pixel/compare/v0.29.0...v0.30.0
 [0.29.0]: https://github.com/pixelbar/pixel/compare/v0.28.1...v0.29.0
 [0.28.1]: https://github.com/pixelbar/pixel/compare/v0.28.0...v0.28.1
 [0.28.0]: https://github.com/pixelbar/pixel/compare/v0.27.1...v0.28.0
