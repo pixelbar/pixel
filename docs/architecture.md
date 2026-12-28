@@ -313,6 +313,8 @@ The [spaceapi.io directory](https://api.spaceapi.io/openapi.json) was considered
 | `schedules` | `/schedule` | member + `schedule-posts` | ✅ | Private. Lists posts whose destinations the caller can see. Its buttons, menus and forms make, show, edit, pause, resume and delete them (only the creator changes one). Its actions (`schedule.*`) have the same access, except `schedule.attend`, the attendance poll buttons, which anyone (`guest`) may use. See "Scheduled posts" |
 | `spacestate` | `/spacestate set state:`  | member + `spacestate` | ✅ | Private. `state` is `open` or `close`. Tells the space state API that Pixelbar is open or closed (`close` is sent as `closed`). Says so when it isn't set up, and that nothing changed when the API doesn't answer `SUCCESS`. See "Setting the space state" |
 | `feedback`| `/feedback message:`         | guest  | ✅    | Private. Sends a message (3–1000 characters) to Sentry as user feedback, with the sender's Discord name and ID. The reply shows the message back as a code span. At most a few per person, then one every ten minutes. Says so if Sentry isn't set up |
+| `food` | `/food` | member + `food-wishlist` | ✅ | Private. Panel for snacks to stock (`data/food-wishlist.yaml`, safe to delete) and out-of-stock reports. Distinct from places to eat. |
+| `im-hungry` | `/im-hungry` | member + `im-hungry` | ✅ | Private. Panel of places to eat near the space (`data/im-hungry.yaml`, safe to delete): add with optional note and http(s) link, one vote per member (toggle), sorted by votes then name. Near-duplicates offer voting first. Admins can remove or empty. Distinct from `/food`. |
 
 ### The Home Assistant commands
 

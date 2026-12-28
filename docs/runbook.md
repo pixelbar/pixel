@@ -364,6 +364,10 @@ Open/closed posts, release notes and notification channels are set at runtime wi
 
 Choose a private admin channel in `/admin` → Announcements → **Set notification channel…** → **Food alerts**. Pixel posts there when someone adds a new `/food` wishlist entry, reports an item out of stock, clears their own wishlist request / out-of-stock report via **Clear my items…**, or when an admin removes an item or empties the wishlist or out-of-stock list. Each post names who did it (display name, no ping). Adding a requester to an existing entry sends no alert. An existing food alert channel also receives these notices after deployment. If the setting is empty, the wishlist still works without channel alerts.
 
+## Places to eat (`/im-hungry`)
+
+`/im-hungry` is the community list of places to eat near the space (not snacks in the fridge — that's `/food`). Members need the `im-hungry` capability (grant it under `/admin` → Capabilities, to a person or a membership level). The list lives in `data/im-hungry.yaml` and is safe to delete to start fresh. An invalid file leaves the command unable to change anything until it's fixed; Pixel logs and reports why. After deploy, re-register Discord commands so `/im-hungry` appears.
+
 ## Mastodon
 
 Pixel can toot announcements to a configured Mastodon account. It is **outbound only**: it never reads mentions, replies or DMs. Features do not change — they still hand a typed announcement to the announcer. No instance or account is hard-coded.

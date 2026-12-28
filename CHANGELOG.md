@@ -11,6 +11,7 @@ Until 1.0.0, releases stay on 0.x: `Added` bumps minor, `Fixed`/`Changed` (and t
 
 ### Added
 
+- **`/im-hungry`** (#292, Sentry PIXEL-2T). Members with the `im-hungry` capability get a private panel of places to eat near the hackerspace: add a name with an optional note and http(s) link, vote once per place (toggle off with **Remove my vote…**), and see the list sorted by votes then name. Near-duplicate names offer voting for the existing entry first. The last vote removed drops the place; admins can remove any place or empty the list. Distinct from `/food` (snacks in the space). Saved in `data/im-hungry.yaml` (safe to delete). Grant the capability after deploy and re-register Discord commands (`just register`, a Release, or `just deploy dev`).
 - **`/food` members can clear their own items** (#238, Sentry PIXEL-2A, PIXEL-2R). **Clear my items…** (replaces **Remove my request**) opens a multi-select of that member's wishlist requests and out-of-stock reports, asks for confirmation, then clears only what they picked. The same name on both lists appears as two options. Food alerts get a post for each clear. Admins keep **Admin tools… → Out of stock…** for clearing any item or emptying the list. Duplicate out-of-stock reports still keep only the first reporter, so only that person (or an admin) can clear it.
 
 ### Changed
@@ -26,6 +27,7 @@ Until 1.0.0, releases stay on 0.x: `Added` bumps minor, `Fixed`/`Changed` (and t
 
 ### Fixed
 
+- **`/im-hungry`** now pages through complete places, summarizes long vote removals, rejects changes that would prevent a reload, and asks admins to reconfirm after list changes. Logs omit submitted place names.
 - **Terraform PR checks** now validate without Azure credentials. Stateful checks require protected `main`, separate planning identities and environment approval. Maintainers must [migrate permissions](docs/runbook.md#terraform-plan-migration) before enabling them (#263).
 - **Discord role sync** keeps an admin's level change across restarts until Discord confirms it for every linked account. The private admin panel flags pending changes. Before upgrading with two-way sync enabled, reconcile any old failed pushes using the [runbook](docs/runbook.md#role-sync-recovery) (#262).
 - **Door control** restores the last saved setting even after a crash. Missing or invalid state starts off. A failed save leaves control off in memory and warns admins. Switching off cancels unsent Home Assistant, OpenR and parking gate requests even across a quick re-enable. Requests already sent may still take effect (#261).

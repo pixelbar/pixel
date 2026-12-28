@@ -3,6 +3,7 @@ import { homeCapabilities } from "../core/home-access.ts";
 import { HOME_KINDS } from "../core/home-kinds/index.ts";
 import { DOORBELL_CAPABILITY } from "./doorbell/index.ts";
 import { FOOD_CAPABILITY } from "./food/index.ts";
+import { IM_HUNGRY_CAPABILITY } from "./im-hungry/index.ts";
 import { OPENR_CAPABILITY } from "./openr/index.ts";
 import { PARKING_CAPABILITY } from "./parking/index.ts";
 import { SCHEDULE_CAPABILITY } from "./schedules/index.ts";
@@ -26,5 +27,6 @@ export const CAPABILITIES: readonly CapabilityDefinition[] = [
 	PARKING_CAPABILITY,
 	OPENR_CAPABILITY,
 	FOOD_CAPABILITY,
+	IM_HUNGRY_CAPABILITY,
 	DOORBELL_CAPABILITY,
 ];

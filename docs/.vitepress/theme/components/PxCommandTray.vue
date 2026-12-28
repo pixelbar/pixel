@@ -65,6 +65,10 @@ const COMMANDS: readonly Command[] = [
 	{ name: "/ha", description: "The Home Assistant devices you may use: see them, and change them" },
 	{ name: "/schedule", description: "Schedule messages and polls, and manage them" },
 	{ name: "/park", description: "Get a parking spot at the gate, and manage yours" },
+	{
+		name: "/im-hungry",
+		description: "Places to eat near the hackerspace: list, add and vote",
+	},
 ];
 
 const root = ref<HTMLElement>();
