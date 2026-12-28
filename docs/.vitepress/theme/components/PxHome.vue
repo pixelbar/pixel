@@ -47,14 +47,14 @@ const features = [
 ];
 
 const tiers = [
-	{ tier: "guest", text: "Everyone. Ask about the space, what's on and Pixelbar itself." },
+	{ tier: "guest", text: "Everyone can find events, suggest places to eat and vote." },
 	{
 		tier: "friend",
-		text: "A paid friend-of-Pixelbar membership. Adds Home Assistant devices opened to friends.",
+		text: "Add links, request snacks and see devices shared with friends.",
 	},
 	{
 		tier: "member",
-		text: "A paid Pixelbar membership. Adds doors with a capability.",
+		text: "Eligible for parking and doors with a grant.",
 	},
 	{ tier: "admin", text: "Pixel's operators. Manage levels, capabilities and Pixel itself." },
 ] as const;
@@ -110,8 +110,7 @@ const tiers = [
 		<section class="section">
 			<h2 class="heading">Who can do what</h2>
 			<p class="lead">
-				What you can do depends on your tier. Some commands also need a capability, which an
-				admin gives to one person at a time.
+				Run /whoami for your commands, extra permissions and any restrictions.
 			</p>
 			<ul class="tiers">
 				<li v-for="row in tiers" :key="row.tier">

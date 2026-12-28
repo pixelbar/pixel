@@ -13,7 +13,7 @@ Required options end in a colon, like `device:`. Optional ones are in brackets, 
 
 <PxCommand sig="/help" tier="guest" reply="private">
 
-The commands you can use. It only lists the ones your tier and capabilities allow.
+Lists the commands available to you now.
 
 </PxCommand>
 
@@ -43,7 +43,7 @@ Searches Pixelbar's [wiki](https://wiki.pixelbar.nl) and lists the matching page
 
 <PxCommand sig="/whoami" tier="guest" reply="private">
 
-What Pixel knows about you: your tier and your Discord ID.
+Your tier, Discord ID, available commands, active capabilities and any restrictions. [See an example](/guide/tiers#why-a-command-might-be-missing).
 
 </PxCommand>
 
@@ -133,7 +133,7 @@ Lights, switches and doors in the space. You only ever see the devices you're al
 
 <PxCommand :level="4" sig="/ha [device:]" tier="friend" reply="private" autocomplete :caps="['ha-lights', 'ha-switches', 'ha-doors', 'ha-admin']" :options="{ '[device:]': 'Go straight to one device. Only the ones you may see are offered. Leave it out to choose from the list.' }">
 
-Opens the Home Assistant devices you may see, with their state. Changing one needs the capability for that kind of device, or `ha-admin`. Doors are for members only, and only lock and unlock.
+Opens the Home Assistant devices you may see, with their state. Friends with a grant can control lights. Switches and doors need membership and a grant. Only individually authorised admins can use `ha-admin`.
 
 </PxCommand>
 
@@ -177,7 +177,7 @@ A door has **Lock** and **Unlock**, for members with `ha-doors` or `ha-admin`. P
 
 Messages, polls and attendance polls that Pixel posts in a channel, once or on a repeat. These need the `schedule-posts` capability, and you can only schedule in channels you can post in yourself. Times are in Europe/Amsterdam.
 
-<PxCommand :level="4" sig="/schedule" tier="member" reply="private" :caps="['schedule-posts']">
+<PxCommand :level="4" sig="/schedule" tier="friend" reply="private" :caps="['schedule-posts']">
 
 Opens your scheduled posts. Everything else is buttons, menus and forms in Pixel's reply, so there's nothing to remember. The buttons stop working after 15 minutes or when Pixel restarts: run `/schedule` again.
 
@@ -249,6 +249,15 @@ On the draft, choose **which answers count as coming** (the first one does to be
 
 Anyone in the server can answer, once: pressing another answer switches, and pressing yours again takes it back. Pixel tells you privately what you picked. Your name shows on the poll and in its results, like a Discord poll's voters. The buttons keep working when Pixel restarts, and go when the poll closes.
 
+### The doorbell
+
+When someone rings the Pixelbar doorbell, Pixel posts "🔔 Someone's at the door!" in the doorbell channel with an **Answer** button, for about 15 seconds. There's no command: it's the button. Answering needs a friend or member membership and the `doorbell` capability.
+
+- **Answer** tells the doorbell someone's coming (it picks up and plays a message to the visitor), so press it only if you're going to the door. Pixel answers you privately: "You're on it!", "Already answered by …" (someone else, or the button in the space, was first), or "Too late" when it has stopped ringing.
+- The post then says who answered (your display name), or that nobody did, and the button goes.
+
+## Members only
+
 ### Parking
 
 Getting a parking spot at the gate. These need the `parking` capability. Every reply is private, and every booking ends at 23:59.
@@ -298,23 +307,6 @@ Opens one of the building's doors. Pixel asks once. If the result is uncertain, 
 
 </PxCommand>
 
-### The doorbell
-
-When someone rings the Pixelbar doorbell, Pixel posts "🔔 Someone's at the door!" in the doorbell channel with an **Answer** button, for about 15 seconds. There's no command: it's the button. Answering needs a friend or member membership and the `doorbell` capability.
-
-- **Answer** tells the doorbell someone's coming (it picks up and plays a message to the visitor), so press it only if you're going to the door. Pixel answers you privately: "You're on it!", "Already answered by …" (someone else, or the button in the space, was first), or "Too late" when it has stopped ringing.
-- The post then says who answered (your display name), or that nobody did, and the button goes.
-
-### Space state
-
-Sets whether Pixelbar shows as open or closed. This needs the `spacestate` capability.
-
-<PxCommand :level="4" sig="/spacestate set state:" tier="member" reply="private" :caps="['spacestate']" :options="{ 'state:': 'open or close.' }">
-
-Tells the space's state API that Pixelbar is open or closed. `/status` and the open and closed announcements follow once the change shows up on SpaceAPI. If the API doesn't accept it, Pixel says nothing changed.
-
-</PxCommand>
-
 ## Admin
 
 For Pixel's operators. Every reply is private, and every change is recorded. How to use them is in the [runbook](/maintainers/runbook).
@@ -340,13 +332,12 @@ One person's level, capabilities and Discord roles. **Look someone up…** asks 
 - **Restrictions…** limits one feature for 24 hours, 7 days, 30 days or until lifted. Pick **Lift restriction** to end it early. This works for guests too.
 - **Change level…**: make them a member, a friend or a guest. Guests keep access to community features. Admins can't be changed from Discord.
 - **Grant capabilities…** and **Revoke capabilities…**: menus of the capabilities they don't hold, and the ones they do. Revoking one they get from their level takes it away from them alone. Pixel DMs them about a grant or revoke.
-- **Grant every capability…**: every capability in one change.
 - **Sync their Discord roles**: sets their roles to match their level.
 - **Capabilities in detail**: the capabilities they hold, in full.
 
-### Capabilities {#admin-capabilities}
+### Access & permissions {#admin-capabilities}
 
-Every capability, what it is for, how many people hold it and which levels get it. **What friends get** and **What members get** show what a level grants, with menus to grant a capability to everyone at that level, or take it back. What friends get, members get too. A level change DMs nobody.
+See the number of people with each active grant and how many restrictions are in effect. **What friends get** and **What members get** show what a level grants, with menus to grant a capability to everyone at that level, or take it back. What friends get, members get too. A level change DMs nobody.
 
 ### Discord roles {#admin-roles}
 
@@ -377,7 +368,7 @@ Only shown where the doorbell is connected. Where Pixel posts the doorbell.
 - **Set the channel…** / **Change the channel…**: pick a channel you can post in yourself, and that Pixel can post in. Everyone who can see it sees when someone's at the door, and who answered.
 - **Stop posting**: the doorbell isn't posted any more. The button in the space still works.
 
-Who may answer is the `doorbell` capability: grant it to friends (which reaches members too) with **Capabilities** → **What friends get**.
+Who may answer is the `doorbell` capability: grant it to friends (which reaches members too) with **Access & permissions** → **What friends get**.
 
 ### OpenR {#admin-openr}
 

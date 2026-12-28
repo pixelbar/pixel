@@ -1,46 +1,49 @@
 # Tiers and capabilities
 
-Your **tier** gives you the basics. Some features also need a **capability**. An admin can restrict a single feature for anyone, including a guest.
+Want to know what you can do? Run `/whoami`. Only you see the reply.
 
-For example, someone spamming Fishbot can lose access to it for a week and still answer attendance polls.
+## What comes with your tier
 
-## Tiers
+Each row adds to the one above it. Friend and member are paid memberships.
 
-Tiers are ordered: a higher tier can do everything a lower one can.
-
-| Tier | Who |
+| Tier | Included |
 | --- | --- |
-| <PxTierBadge tier="admin" /> | Pixel's operators |
-| <PxTierBadge tier="member" /> | A paid Pixelbar membership. |
-| <PxTierBadge tier="friend" /> | A paid "friend of Pixelbar" membership. |
-| <PxTierBadge tier="guest" /> | Everyone who isn't listed. Being in the Discord server, or being known to Pixel, makes you a guest. |
+| <PxTierBadge tier="guest" /> | Everyone in Discord can suggest places, vote, use Fishbot, send feedback and look things up. |
+| <PxTierBadge tier="friend" /> | Add links to places, use the food wishlist and see devices shared with friends. |
+| <PxTierBadge tier="member" /> | See member devices and become eligible for parking and door access. |
+| <PxTierBadge tier="admin" /> | Manage Pixel, moderate lists and change access. |
 
-Pixel uses your Discord ID - a unique identifier assigned by Discord to identify you. This ID is per account across Discord.
+## What needs a grant
 
-`/help` lists only the commands your tier allows, and `/whoami` shows the tier Pixel has for you.
+A capability is an extra permission. An admin can grant it to one person or a whole level. A friend grant reaches members too.
 
-::: info Your tier is wrong?
-Ask a Pixel admin. Only they can change it.
-:::
+| From | Capability | Lets you |
+| --- | --- | --- |
+| Friend | `schedule-posts` | [Schedule posts](/commands#scheduled-posts) in channels where you can post |
+| Friend | `doorbell` | Answer a call when you’re going to the door |
+| Friend | `ha-lights` | Switch lights |
+| Member | `ha-switches` | Control switches and sockets |
+| Member | `ha-doors` | Lock or unlock a door |
+| Member | `openr` | Open a building door |
+| Member | `parking` | [Book a spot](/commands#parking) and use the gate |
+| Admin | `ha-admin` | Control all listed devices. Individual grant only |
 
-## Capabilities
+Each [Home Assistant device](/commands#home-assistant) still has its own minimum tier and allowed actions.
 
-A capability is a named permission for one person, for things that shouldn't reach every tier. A command that needs one checks your tier **and** the capability: both must hold.
+## Why a command might be missing
 
-| Capability | What it allows |
-| --- | --- |
-| `schedule-posts` | Schedule messages and polls in channels you can post in, with `/schedule`. |
-| `spacestate` | Set the space open or closed, with `/spacestate set`. Members only. |
-| `ha-lights` | Switch lights in Home Assistant, with the buttons in `/ha`. |
-| `ha-switches` | Switch switches in Home Assistant, with the buttons in `/ha`. |
-| `ha-doors` | Lock and unlock doors, with the buttons in `/ha`. Members only. |
-| `ha-admin` | Act on any Home Assistant device, whatever its kind. |
-| `doorbell` | Answer the doorbell from Discord, with the **Answer** button on its post. Friends and members. Admins usually grant it to a whole level. |
+An admin can restrict one feature for a while or until they lift it. Your other access stays the same.
 
-- **Nothing gives you a capability by itself.** Not your tier, not a Discord role, and not being an admin. An admin grants it to a person, and Pixel sends that person a direct message when it changes.
-- **Guests never pass.** If someone goes back to guest, their capabilities stop working straight away.
-- **They're narrow.** `ha-lights` doesn't reach a switch or a door.
+<PxPanel
+ command="/whoami"
+ :embeds="[{title:'Example friend',fields:[
+ {name:'Access level',value:'Friend of Pixelbar'},
+ {name:'Discord ID',value:'100000000000000003'},
+ {name:'Commands',value:'/events · /feedback · /food · /ha · /help · /im-hungry · /info · /ping · /schedule · /status · /whoami · /wiki'},
+ {name:'Active capabilities',value:'schedule-posts'},
+ {name:'Restrictions',value:'Fishbot until lifted'}
+ ]}]"
+ caption="This friend can schedule posts. Fishbot is restricted, so it’s missing from their command list."
+/>
 
-## Home Assistant devices
-
-Each device has its own minimum tier to be used. Seeing a device and its state needs only that tier. Changing it needs the tier, plus `ha-admin` or the capability for that kind of device, plus an action that device allows.
+Discord may still suggest commands you can’t use. Check `/help` or ask an admin to review your access.
