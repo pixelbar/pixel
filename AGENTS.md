@@ -73,7 +73,7 @@ src/
   adapters/pixel-phone/ # the doorbell: reads pixel-phone's call events from its Storage queue
   observability/        # logger, Sentry helpers, secret scrubbing, health
 config/                 # *.example.yaml committed; real admins.yaml / members.yaml gitignored
-data/                   # runtime state; gitignored. Safe to delete EXCEPT schedules.yaml, parking-*.yaml and (while a poll is open) attendance.yaml
+data/                   # runtime state, gitignored. Keep schedules.yaml, parking-*.yaml and (while a poll is open) attendance.yaml. Never remove instance.lock while any worker may run.
 content/info/           # markdown for /info topics, one file per topic; PUBLIC, reviewed
 tests/                  # every *.test.ts, mirroring src/ (tests/core/x.test.ts tests src/core/x.ts); tests/scripts/ for scripts/
 scripts/                # envs (the one definition of dev/prod), register-commands, validate-config, changelog check/bump

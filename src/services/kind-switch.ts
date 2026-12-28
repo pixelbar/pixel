@@ -34,6 +34,14 @@ export class KindSwitch {
 	readonly #switchable: readonly string[];
 	readonly #off: Set<string>;
 	#saveFailed = false;
+	#retired = false;
+
+	/** Permanently cancel this process's pending actions without changing the saved setting. */
+	retire(): void {
+		this.#retired = true;
+		for (const generation of this.#generations.values()) generation.abort();
+		this.#generations.clear();
+	}
 	readonly #generations = new Map<string, AbortController>();
 
 	constructor(options: { file?: string; logger: Logger; switchable: readonly string[] }) {
@@ -49,7 +57,7 @@ export class KindSwitch {
 	}
 
 	isOn(kind: string): boolean {
-		return !this.#off.has(kind);
+		return !this.#retired && !this.#off.has(kind);
 	}
 
 	/** Capture before preparing an action. A stop permanently invalidates this generation. */
@@ -69,6 +77,7 @@ export class KindSwitch {
 	 * since only it knows who the person is.
 	 */
 	set(kind: string, on: boolean, by: string): KindSwitchSet {
+		if (this.#retired) return { changed: false, saved: false };
 		const wasOn = this.isOn(kind);
 		// Stop before any I/O. Only enable after the file has been replaced.
 		if (!on) this.#stop(kind);

@@ -2,7 +2,7 @@ import { type Access, actorLogFields, actorRef, type Principal } from "../../cor
 import type { CapabilityDefinition } from "../../core/capabilities.ts";
 import type { CommandOption, PlainCommand } from "../../core/command.ts";
 import { UserFacingError } from "../../core/errors.ts";
-import type { Feature } from "../../core/feature.ts";
+import { type Feature, startTicks } from "../../core/feature.ts";
 import { escapeMarkdown, formatDuration } from "../../core/format.ts";
 import type { Logger } from "../../core/logger.ts";
 import type { ErrorReporter } from "../../core/ports/error-reporter.ts";
@@ -870,10 +870,8 @@ export function createParkingFeature(deps: ParkingDeps): Feature {
 	 * Ends bookings at the reset and after their grace period, and sends the reminders
 	 * that are due. Never throws.
 	 */
-	let running = false;
 	const tick = async () => {
-		if (running || deps.bookings.problem) return;
-		running = true;
+		if (deps.bookings.problem) return;
 		const t = now();
 		try {
 			const settings = deps.spots.settings();
@@ -913,8 +911,6 @@ export function createParkingFeature(deps: ParkingDeps): Feature {
 				"couldn't run the parking tick",
 			);
 			deps.reporter.captureBackground(error, "parking");
-		} finally {
-			running = false;
 		}
 	};
 
@@ -922,10 +918,6 @@ export function createParkingFeature(deps: ParkingDeps): Feature {
 		name: "parking",
 		commands: [park],
 		actions,
-		start: () => {
-			void tick();
-			const timer = setInterval(() => void tick(), TICK_MS);
-			return () => clearInterval(timer);
-		},
+		start: (active) => startTicks(TICK_MS, tick, active),
 	};
 }

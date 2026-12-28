@@ -47,6 +47,8 @@ export type HomeAssistantOptions = {
 	/** A long-lived access token. A secret: never logged or put in a message. */
 	token: string;
 	logger: Logger;
+	/** Recheck worker ownership immediately before sending a physical request. */
+	isActive?: () => boolean;
 	/** How long one connection attempt may take, the login included. For tests. */
 	attemptTimeoutMs?: number;
 	/** The wait before the first retry, doubled each time up to `max`. For tests. */
@@ -91,6 +93,7 @@ class ConnectTimeout extends Error {
 }
 
 export class HomeAssistantBackend implements HomeBackend {
+	readonly #isActive?: () => boolean;
 	readonly #url: string;
 	readonly #token: string;
 	readonly #logger: Logger;
@@ -114,7 +117,8 @@ export class HomeAssistantBackend implements HomeBackend {
 	/** Settles the first time it connects. Never rejects, and stays pending if it never connects. */
 	readonly connected: Promise<void>;
 
-	constructor({ url, token, logger, attemptTimeoutMs, retryMs }: HomeAssistantOptions) {
+	constructor({ url, token, logger, attemptTimeoutMs, retryMs, isActive }: HomeAssistantOptions) {
+		this.#isActive = isActive;
 		this.#url = url.replace(/\/+$/, "");
 		this.#token = token;
 		this.#logger = logger.child({ component: "home-assistant" });
@@ -170,6 +174,8 @@ export class HomeAssistantBackend implements HomeBackend {
 
 	async callService({ domain, service, entityId, data }: ServiceCall): Promise<void> {
 		const connection = this.#live();
+		if (this.#isActive && !this.#isActive())
+			throw new HomeUnavailableError(HOME_MESSAGES.unreachable);
 		try {
 			await callService(connection, domain, service, { ...data }, { entity_id: entityId });
 		} catch (error) {

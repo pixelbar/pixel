@@ -7,8 +7,8 @@ describe("startHealthServer", () => {
 	let close: (() => void) | undefined;
 	afterEach(() => close?.());
 
-	async function start(isReady: () => boolean) {
-		const server = startHealthServer(0, isReady);
+	async function start(isReady: () => boolean, isServing = isReady) {
+		const server = startHealthServer(0, isReady, isServing);
 		close = () => server.close();
 		await once(server, "listening");
 		const { port } = server.address() as AddressInfo;
@@ -26,6 +26,20 @@ describe("startHealthServer", () => {
 		expect(await get("/readyz")).toBe(503);
 		ready = true;
 		expect(await get("/readyz")).toBe(200);
+	});
+
+	it("distinguishes a live waiter from the serving worker", async () => {
+		const get = await start(
+			() => true,
+			() => false,
+		);
+		expect(await get("/readyz")).toBe(200);
+		expect(await get("/servingz")).toBe(503);
+	});
+
+	it("serves only when connected", async () => {
+		const get = await start(() => true);
+		expect(await get("/servingz")).toBe(200);
 	});
 
 	it("returns 404 for anything else", async () => {

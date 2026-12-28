@@ -10,7 +10,7 @@ import {
 import type { CommandOption, ResolvedChannel } from "../../core/command.ts";
 import { formatMinutes, parseDurationMinutes } from "../../core/duration.ts";
 import { UserFacingError } from "../../core/errors.ts";
-import type { Feature } from "../../core/feature.ts";
+import { type Feature, startTicks } from "../../core/feature.ts";
 import { escapeMarkdown } from "../../core/format.ts";
 import { type Interpolate, interpolateChannelPost } from "../../core/interpolate.ts";
 import type { Logger } from "../../core/logger.ts";
@@ -1791,25 +1791,18 @@ export function createSchedulesFeature(deps: SchedulesDeps): Feature {
 			},
 		],
 		actions: [...actions, attendance.action],
-		start: () => {
+		start: (active) => {
 			const handled = new Set<string>();
-			let running = false;
+
 			const tick = async () => {
-				if (running) return;
-				running = true;
 				try {
-					await runDue({ ...deps, attendance, handled }, now());
+					await runDue({ ...deps, attendance, handled, active }, now());
 				} catch (error) {
 					// runDue doesn't throw, but nothing from a timer may escape.
 					deps.logger.error({ event: "schedule.tick_failed", err: error }, "schedule check failed");
-				} finally {
-					running = false;
 				}
 			};
-			const timer = setInterval(() => void tick(), TICK_MS);
-			timer.unref();
-			void tick();
-			return () => clearInterval(timer);
+			return startTicks(TICK_MS, tick, active);
 		},
 	};
 }

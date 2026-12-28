@@ -92,10 +92,14 @@ export function createQueueReader(deps: ReaderDeps) {
 	}
 
 	/** One poll: everything waiting, in the order the queue gives it. Resolves to whether it worked. */
-	async function poll(): Promise<boolean> {
+	async function poll(active?: () => boolean): Promise<boolean> {
 		try {
 			const messages = await deps.queue.receive(BATCH);
-			for (const message of messages) await handle(message);
+			for (const message of messages) {
+				// Leave unhandled messages on the queue for the next owner.
+				if (active && !active()) break;
+				await handle(message);
+			}
 			if (failures > 0) {
 				log.info(
 					{ event: "pixel_phone.queue_recovered", failures },
@@ -126,11 +130,14 @@ export function createQueueReader(deps: ReaderDeps) {
 		poll,
 		delay,
 		/** Polls until stopped. Each poll starts once the one before has finished. */
-		start(): Stop {
+		start(active?: () => boolean): Stop {
+			let pending: Promise<boolean> | undefined;
 			let stopped = false;
 			let timer: NodeJS.Timeout | undefined;
 			const loop = async () => {
-				await poll();
+				if (active && !active()) return;
+				pending = poll(() => !stopped && (!active || active()));
+				await pending;
 				if (!stopped) timer = setTimeout(loop, delay());
 			};
 			timer = setTimeout(loop, 0);
@@ -138,6 +145,7 @@ export function createQueueReader(deps: ReaderDeps) {
 			return () => {
 				stopped = true;
 				clearTimeout(timer);
+				return pending?.then(() => {});
 			};
 		},
 	};

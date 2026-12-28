@@ -48,6 +48,7 @@ Architecture decision records, newest last.
 | [0023](./adr/0023-components-and-actions) | Buttons, select menus and forms run registered actions through the dispatcher. |
 | [0024](./adr/0024-capability-revocation) | A capability can be revoked from one person even when their level grants it. |
 | [0025](./adr/0025-attendance-poll-buttons) | Attendance polls: public buttons that survive a restart, each running one fixed action through the dispatcher. |
+| [0027](./adr/0027-single-instance) | Only one worker connects to Discord and runs background jobs during a rollout. |
 
 ## Working on the site
 

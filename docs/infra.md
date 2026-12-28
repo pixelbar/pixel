@@ -149,7 +149,8 @@ flowchart TB
   FILEVOL["Azure Files /app/persist<br/>uid=1000 node"]
   SECVOL --> PIXEL
   FILEVOL --> INIT
-  FILEVOL --> PIXEL
+  FILEVOL --> LOCK["Exclusive data/instance.lock"]
+  LOCK -->|Owner only| PIXEL
   PIXEL -->|Discord, SpaceAPI, OpenR, Sentry, KV, GHCR| EGRESS["Azure egress"]
   PIXEL -->|HA token + Nabu Casa URL| NABU["*.ui.nabu.casa"]
 ```
@@ -160,7 +161,7 @@ flowchart TB
 2. **`infra/modules/pixel`** + **`infra/envs/dev`** created the vault, files share, CAE, app, backup, logs, and `pixel-dev-app`. Remote state is container `dev`. **`infra/envs/prod`** is the same module in `pixel-prod` (state container `prod`).
 3. **Secrets** are Key Vault names (`discord-token`, `admins-yaml`, `home-assistant-token`, `mastodon-access-token`, `spacestate-user`, `spacestate-token`, `sentry-dsn`). The Container App references **URIs + UAMI**. Only `just secrets-push` writes these app values ([ADR 0017](adr/0017-one-writer-for-app-secrets.md)); Terraform's ephemeral `write_secrets` inputs cover just the infra secrets `tailscale-auth-key` and `ghcr-pull-token`. Discord / HA / Sentry values do **not** belong in state. The Azure Files **account key** does (Container Apps can only mount SMB with the key).
 4. **Image:** GHCR is public, so the app pulls with no registry password. `just deploy dev` updates the running **dev** image with `az containerapp update` and does **not** apply Terraform. After first create, Terraform **ignores** that **dev** image so apply cannot roll it back (#73). Prod apply sets `container_image`; a Release then rolls `pixel-prod` to the released SHA (same digest, no Terraform apply). Pin an explicit SHA (or `dev-dirty-*` on **dev** only), never `latest` alone.
-5. **Discord:** outbound gateway + REST. No FQDN. `/healthz` is process up; `/readyz` is Discord connected. Home Assistant is **not** on the probes (HA down must not restart the replica).
+5. **Discord:** outbound gateway + REST. No FQDN. `/healthz` checks the process. `/readyz` lets Azure proceed with handover. `/servingz` checks the active Discord worker. Home Assistant is **not** on the probes (HA down must not restart the replica).
 6. **Home Assistant:** both URL and token, or neither. Live `dev` uses a Nabu Casa URL. The allow-list is `devices.yaml` on the share. A Tailscale sidecar is the preferred path ([#43](https://github.com/pixelbar/pixel/issues/43), [#74](https://github.com/pixelbar/pixel/issues/74)); the Terraform stub is **off** and is not enough to flip on as-is. Dev must not control the real doors.
 7. **Sentry:** the app reads `SENTRY_DSN` from Key Vault. Heartbeat monitor `pixel-<env>`. Source maps on `main` and on a Release use `SENTRY_AUTH_TOKEN` plus org/project variables.
 
@@ -173,7 +174,7 @@ flowchart TB
 | Init container (mkdir/chmod, then exits) | Share backup + 14-day soft-delete |
 | Terraform write-only secret inputs | Terraform state (not Pixel token *values*; does hold Files keys) |
 
-Do not raise replica count. Two replicas (or a laptop `just dev` plus this app) on the same bot token answer every command twice. Stop-then-start during a revision swap is still [#11](https://github.com/pixelbar/pixel/issues/11).
+Keep one replica. During a swap, the old worker disconnects and releases the shared directory before the replacement connects ([ADR 0027](adr/0027-single-instance.md)). A laptop with its own data directory bypasses this protection. Never run it on a hosted token.
 
 ## Where data is seeded from
 

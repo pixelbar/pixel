@@ -146,6 +146,6 @@ About **€40–55/month** for this always-on 0.5 vCPU / 1 Gi replica, Log Analy
 ## What this is not
 
 - Not GHCR publish or prod CD. `just deploy dev` rolls this app's image; **dev** apply leaves that pin alone after first create (#73). Prod apply sets `container_image`.
-- Not stop-then-start during deploys (#11). This stack only pins min=max replicas to 1 and `revision_mode = Single`.
+- This stack pins min=max replicas to 1 and `revision_mode = Single`. Pixel handles [the handover](../../../docs/runbook.md#single-instance-handover) on the share.
 - Not `prod` (see [`infra/envs/prod`](../prod/)).
 - Not Postgres.

@@ -359,6 +359,15 @@ describe("RoleSync", () => {
 		expect(reporter.captureBackground).toHaveBeenCalledOnce();
 	});
 
+	it("discards a role read that returns after shutdown", async () => {
+		const { sync, access } = setup([], ok(holder(ADA, "member")));
+		let active = true;
+		const stop = sync.start(() => active);
+		active = false;
+		await stop();
+		expect(access.apply).not.toHaveBeenCalled();
+	});
+
 	it("doesn't overlap runs", async () => {
 		let release: (list: HolderList) => void = () => {};
 		const { sync, roles } = setup([], () => new Promise((resolve) => (release = resolve)));

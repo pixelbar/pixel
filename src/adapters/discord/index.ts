@@ -76,10 +76,12 @@ export type DiscordAdapterDeps = {
 	reportError: (error: unknown, actor?: PlatformActor) => void;
 	/** Called once the client is connected and the announcement publishers are registered. */
 	onReady?: () => void;
+	isActive: () => boolean;
 };
 
 export type DiscordAdapter = {
 	start(): Promise<void>;
+	drain(): Promise<void>;
 	stop(): Promise<void>;
 	isReady(): boolean;
 };
@@ -176,6 +178,7 @@ export function createDiscordAdapter(deps: DiscordAdapterDeps): DiscordAdapter {
 		});
 		deps.announcementRoutes.use(routes);
 		await routes.start();
+		if (!deps.isActive()) return;
 		// A channel that couldn't be opened is tried again, so fixing its permissions needs no restart.
 		recheck = new AnnouncementRecheck({
 			targets: [routes],
@@ -199,12 +202,16 @@ export function createDiscordAdapter(deps: DiscordAdapterDeps): DiscordAdapter {
 		}
 	}
 
-	client.once(Events.ClientReady, async (ready) => {
+	let accepting = false;
+	const startup = Promise.withResolvers<void>();
+	async function connect(ready: Client<true>) {
+		if (!deps.isActive()) return;
 		logger.info(
 			{ event: "discord.ready", guilds: ready.guilds.cache.size },
 			"connected to Discord",
 		);
 		await Promise.all(ready.guilds.cache.map(leaveIfForeign));
+		if (!deps.isActive()) return;
 		deps.calendar.use(createDiscordCalendarSource(ready, guildId));
 		deps.channelPosts.use(createDiscordPoster(ready, guildId));
 		// Mirror tiers to roles (and let the role sync read them back), and say plainly what works.
@@ -217,6 +224,7 @@ export function createDiscordAdapter(deps: DiscordAdapterDeps): DiscordAdapter {
 			}),
 		);
 		await deps.roles.check();
+		if (!deps.isActive()) return;
 		const messenger = new DiscordDirectMessenger(ready.rest);
 		deps.capabilityNotify.attach(messenger);
 		deps.directMessages.attach(messenger);
@@ -226,9 +234,16 @@ export function createDiscordAdapter(deps: DiscordAdapterDeps): DiscordAdapter {
 			logger.error({ err: error }, "couldn't set up announcements");
 			reportError(error);
 		}
+		if (!deps.isActive()) return;
 		deps.onReady?.();
+		accepting = true;
+	}
+	client.once(Events.ClientReady, (ready) => {
+		void connect(ready).then(startup.resolve, startup.reject);
 	});
-	client.on(Events.GuildCreate, leaveIfForeign);
+	client.on(Events.GuildCreate, (guild) => {
+		if (deps.isActive()) void leaveIfForeign(guild);
+	});
 	// A channel's or a role's permissions changed: a channel that couldn't be used may work now.
 	client.on(Events.ChannelUpdate, (_, channel) => {
 		if (!channel.isDMBased() && channel.guildId === guildId) recheck?.changed();
@@ -241,10 +256,18 @@ export function createDiscordAdapter(deps: DiscordAdapterDeps): DiscordAdapter {
 		reportError(error);
 	});
 
+	const pending = new Set<Promise<void>>();
 	client.on(Events.InteractionCreate, (interaction) => {
+		if (!accepting || !deps.isActive()) return;
+		const task = handleInteraction(interaction).catch((error: unknown) => reportError(error));
+		pending.add(task);
+		void task.finally(() => pending.delete(task));
+	});
+
+	async function handleInteraction(interaction: Interaction): Promise<void> {
 		if (interaction.isAutocomplete()) {
 			const displayName = interaction.inCachedGuild() ? interaction.member.displayName : undefined;
-			handleAutocomplete(interaction, displayName).catch((error: unknown) => {
+			await handleAutocomplete(interaction, displayName).catch((error: unknown) => {
 				// Typically Discord stopped waiting. Nothing to show the person.
 				logger.warn(
 					{ err: error, command: interaction.commandName },
@@ -255,7 +278,7 @@ export function createDiscordAdapter(deps: DiscordAdapterDeps): DiscordAdapter {
 		}
 		if (interaction.isButton() && interaction.customId.startsWith(ATTEND_PREFIX)) {
 			const displayName = interaction.inCachedGuild() ? interaction.member.displayName : undefined;
-			handleAttendance(
+			await handleAttendance(
 				{
 					guildId: interaction.guildId,
 					customId: interaction.customId,
@@ -276,7 +299,7 @@ export function createDiscordAdapter(deps: DiscordAdapterDeps): DiscordAdapter {
 		}
 		if (interaction.isButton() && interaction.customId.startsWith(DOORBELL_PREFIX)) {
 			const displayName = interaction.inCachedGuild() ? interaction.member.displayName : undefined;
-			handleDoorbell(
+			await handleDoorbell(
 				{
 					guildId: interaction.guildId,
 					customId: interaction.customId,
@@ -298,7 +321,7 @@ export function createDiscordAdapter(deps: DiscordAdapterDeps): DiscordAdapter {
 		if (interaction.isButton() || interaction.isStringSelectMenu()) {
 			if (!interaction.customId.startsWith(CONTROL_PREFIX)) return;
 			const displayName = interaction.inCachedGuild() ? interaction.member.displayName : undefined;
-			handleControl(
+			await handleControl(
 				{
 					guildId: interaction.guildId,
 					customId: interaction.customId,
@@ -342,7 +365,7 @@ export function createDiscordAdapter(deps: DiscordAdapterDeps): DiscordAdapter {
 					)
 				: // Pixel only opens these forms from a message's controls.
 					interaction.reply({ content: CONTROL_EXPIRED_MESSAGE, flags: MessageFlags.Ephemeral });
-			answered.catch((error: unknown) => {
+			await answered.catch((error: unknown) => {
 				handleInteractionFailure(
 					error,
 					{ logger, reportError },
@@ -352,7 +375,7 @@ export function createDiscordAdapter(deps: DiscordAdapterDeps): DiscordAdapter {
 			return;
 		}
 		if (interaction.isModalSubmit()) {
-			handleModal(interaction).catch((error: unknown) => {
+			await handleModal(interaction).catch((error: unknown) => {
 				handleInteractionFailure(
 					error,
 					{ logger, reportError },
@@ -378,18 +401,24 @@ export function createDiscordAdapter(deps: DiscordAdapterDeps): DiscordAdapter {
 				data: withPermissions(interaction.options.data as readonly DiscordOption[]),
 			},
 		});
-		handleCommand(incoming, displayName).catch((error: unknown) => {
+		await handleCommand(incoming, displayName).catch((error: unknown) => {
 			handleInteractionFailure(
 				error,
 				{ logger, reportError },
 				{ actor: discordActor(interaction.user, displayName), command: interaction.commandName },
 			);
 		});
-	});
+	}
 
 	return {
 		async start() {
-			await client.login(deps.token);
+			await Promise.all([client.login(deps.token), startup.promise]);
+		},
+		async drain() {
+			accepting = false;
+			stopRecheck?.();
+			recheck = undefined;
+			await Promise.allSettled(pending);
 		},
 		async stop() {
 			stopRecheck?.();
