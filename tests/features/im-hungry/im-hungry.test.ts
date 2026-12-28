@@ -7,18 +7,14 @@ import type { Args } from "../../../src/core/command.ts";
 import { silentLogger } from "../../../src/core/logger.ts";
 import type { Reply } from "../../../src/core/reply.ts";
 import type { ActionResult, Control } from "../../../src/core/ui.ts";
-import {
-	createImHungryFeature,
-	IM_HUNGRY_CAPABILITY,
-	parseOptionalLink,
-} from "../../../src/features/im-hungry/index.ts";
+import { createImHungryFeature, parseOptionalLink } from "../../../src/features/im-hungry/index.ts";
 import { ImHungryStore } from "../../../src/services/im-hungry.ts";
 import { IDS, plain, principal } from "../../../src/testing/fixtures.ts";
 
 const NOW = new Date("2026-12-28T12:00:00Z");
-const alice = principal("member", { userId: IDS.member, displayName: "Alice" }, ["im-hungry"]);
-const bob = principal("member", { userId: IDS.friend, displayName: "Bob" }, ["im-hungry"]);
-const admin = principal("admin", { userId: IDS.admin, displayName: "Admin" }, ["im-hungry"]);
+const alice = principal("member", { userId: IDS.member, displayName: "Alice" });
+const bob = principal("friend", { userId: IDS.friend, displayName: "Bob" });
+const admin = principal("admin", { userId: IDS.admin, displayName: "Admin" });
 
 function setup(options: { now?: () => Date; file?: string } = {}) {
 	const store = new ImHungryStore({
@@ -89,16 +85,27 @@ describe("parseOptionalLink", () => {
 });
 
 describe("/im-hungry", () => {
-	it("declares the capability and access", () => {
-		expect(IM_HUNGRY_CAPABILITY.name).toBe("im-hungry");
-		const { feature } = setup();
-		expect(feature.commands?.[0]?.access).toEqual({
-			minTier: "member",
-			capability: "im-hungry",
-			restriction: "im-hungry",
-		});
+	it("offers guests a link-free form and checks free text on both paths", async () => {
+		const { act, feature, store } = setup();
+		const guest = principal("guest", { userId: IDS.guest });
+		expect(feature.commands?.[0]?.access).toEqual({ minTier: "guest", restriction: "im-hungry" });
+		const result = await act("im-hungry.add-form", {}, guest);
+		if (!("form" in result)) throw new Error("expected form");
+		expect(result.form.fields.map((f) => f.name)).toEqual(["name", "note"]);
+		expect(result.form.submit.action).toBe("im-hungry.suggest");
+		for (const action of ["im-hungry.suggest", "im-hungry.suggest-new"]) {
+			for (const args of [
+				{ name: "https://example.com" },
+				{ name: "Cafe", note: "visit example.com" },
+			]) {
+				expect(main(replyOf(await act(action, args, guest)))).toContain("Only friends");
+			}
+		}
+		expect(store.places()).toHaveLength(0);
+		await act("im-hungry.suggest", { name: "Bagels & Beans" }, guest);
+		const similar = replyOf(await act("im-hungry.suggest", { name: "Bagels Beans" }, guest));
+		expect(JSON.stringify(similar.controls)).toContain("im-hungry.suggest-new");
 	});
-
 	it("shows an empty list and member controls", async () => {
 		const { run } = setup();
 		const reply = await run({}, alice);

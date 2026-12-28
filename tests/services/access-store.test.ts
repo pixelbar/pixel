@@ -107,6 +107,26 @@ it.each([
 	writeFileSync(membersFile, `${MEMBERS}    restrictions: ${restrictions}\n`);
 	expect(() => open()).toThrow(AccessConfigError);
 });
+it("converts old food revocations without losing unrelated denials", async () => {
+	writeFileSync(
+		membersFile,
+		MEMBERS.replace(
+			"- front-door",
+			"- food-wishlist\n    revoked: [im-hungry, food-wishlist, workshop]",
+		),
+	);
+	const store = open();
+	expect(store.view.records.get(IDS.member)?.capabilities).toEqual([]);
+	expect(store.view.records.get(IDS.member)?.restrictions).toHaveLength(2);
+	await store.apply(
+		{ kind: "set-restriction", id: IDS.member, feature: "im-hungry", duration: "lift" },
+		by,
+	);
+	expect(open().view.records.get(IDS.member)).toMatchObject({
+		revoked: ["workshop"],
+		restrictions: [{ feature: "food" }],
+	});
+});
 const read = () => readFileSync(membersFile, "utf8");
 const entries = (type: string) => logs.filter((l) => l.obj.event === type);
 

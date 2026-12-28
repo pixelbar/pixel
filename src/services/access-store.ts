@@ -42,6 +42,7 @@ import {
 	type AccessConfigPaths,
 	buildAccessConfig,
 	checkPendingRoles,
+	currentGrants,
 	DISCORD_ID,
 	loadAccessFiles,
 	MAX_CAPABILITIES,
@@ -297,6 +298,9 @@ export class FileAccessStore implements AccessStore {
 			}
 			if (!before) edit(doc, { kind: "set-tier", id, tier: "guest" }, index, undefined, undefined);
 			const path = ["members", index < 0 ? current.length : index, "restrictions"];
+			// Persist any legacy food revocations as restrictions on this edit.
+			if (before && currentGrants(before.revoked).length !== before.revoked.length)
+				setList(doc, ["members", index, "revoked"], currentGrants(before.revoked));
 			if (remaining.length) doc.setIn(path, doc.createNode(remaining));
 			else doc.deleteIn(path);
 			this.#save(doc, raw);

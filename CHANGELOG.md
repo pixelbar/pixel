@@ -13,6 +13,10 @@ Until 1.0.0, releases stay on 0.x: `Added` bumps minor, `Fixed`/`Changed` (and t
 
 - Admins can restrict one community feature for a person, including a guest, for a day, a week, 30 days or until lifted. Use `/admin` → People → **Restrictions…**.
 
+### Changed
+
+- Everyone can suggest places and vote in `/im-hungry`. Friends and members can add links and use `/food`. Both work without grants. Sentry counts new places, wishlist items and stock reports.
+
 ## [0.30.0] - 2026-12-28
 
 ### Added

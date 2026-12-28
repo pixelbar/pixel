@@ -122,6 +122,10 @@ Phase 1 has a single `ConfigTierSource`. Linked identities will use the same acc
 
 Handlers receive a `Principal { platform, userId, displayName, tier }`. They never receive raw platform objects they could misuse to make their own authorisation decisions.
 
+### Community features
+
+Give ordinary commands a tier. Everyone can suggest places and vote in `/im-hungry`. The form for adding links and its confirmation require friend access, as does `/food`. Both lists reserve moderation for admins. Each action declares its own minimum.
+
 ### Feature restrictions
 
 A restriction follows a person across linked IDs and level changes. Pixel reads it even for a guest. Each command, form, suggestion and button checks the current identity. A restriction on attendance covers voting only. It leaves scheduled posting alone.

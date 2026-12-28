@@ -9,8 +9,6 @@ import { MESSAGES } from "../src/core/dispatcher.ts";
 import { silentLogger } from "../src/core/logger.ts";
 import { nullErrorReporter } from "../src/core/ports/error-reporter.ts";
 import { DOORBELL_CAPABILITY } from "../src/features/doorbell/index.ts";
-import { FOOD_CAPABILITY } from "../src/features/food/index.ts";
-import { IM_HUNGRY_CAPABILITY } from "../src/features/im-hungry/index.ts";
 import { OPENR_CAPABILITY } from "../src/features/openr/index.ts";
 import { PARKING_CAPABILITY } from "../src/features/parking/index.ts";
 import { SCHEDULE_CAPABILITY } from "../src/features/schedules/index.ts";
@@ -344,6 +342,59 @@ describe("buildCore", () => {
 		expect(() => buildCore(config, silentLogger, nullErrorReporter)).toThrow(/at least one admin/);
 	});
 
+	it("lets guests suggest places but blocks links, food and admin actions", async () => {
+		const count = vi.fn();
+		const { dispatcher } = buildCore(config, silentLogger, { ...nullErrorReporter, count });
+		const guest = actor({ userId: IDS.guest });
+		const args = { name: "Test place" };
+		expect(
+			(await dispatcher.dispatch({ actor: guest, command: "food", args: {} })).reply.text,
+		).toBe(MESSAGES.deniedTier);
+		for (const action of ["im-hungry.add", "im-hungry.add-new", "im-hungry.empty"])
+			expect(await dispatcher.act({ action, actor: guest, args })).toMatchObject({
+				kind: "refused",
+				reply: { text: MESSAGES.deniedTier },
+			});
+		expect((await dispatcher.act({ action: "im-hungry.suggest", actor: guest, args })).kind).toBe(
+			"update",
+		);
+		expect(count.mock.calls).toEqual([
+			["pixel.community", { event: "place-added", tier: "guest" }],
+		]);
+	});
+	it("allows paid friends to submit links and wishlist entries but blocks stale controls", async () => {
+		const count = vi.fn();
+		const { access, dispatcher } = buildCore(config, silentLogger, { ...nullErrorReporter, count });
+		const friend = actor({ userId: IDS.friend });
+		const admin = actor({ userId: IDS.admin });
+		await access.apply({ kind: "set-tier", id: IDS.friend, tier: "friend" }, admin);
+		expect(
+			(
+				await dispatcher.act({
+					action: "im-hungry.add",
+					actor: friend,
+					args: { name: "Cafe", link: "https://example.com" },
+				})
+			).kind,
+		).toBe("update");
+		const add = { action: "food.add", actor: friend, args: { item: "Crackers" } };
+		expect((await dispatcher.act(add)).kind).toBe("update");
+		for (let i = 0; i < 2; i++) await dispatcher.act({ ...add, action: "food.out-of-stock" });
+		expect(count.mock.calls).toEqual(
+			["place-added", "wishlist-added", "stock-reported"].map((event) => [
+				"pixel.community",
+				{ event, tier: "friend" },
+			]),
+		);
+		await access.apply(
+			{ kind: "set-restriction", id: IDS.friend, feature: "food", duration: "forever" },
+			admin,
+		);
+		expect(await dispatcher.act(add)).toMatchObject({
+			kind: "refused",
+			reply: { text: MESSAGES.deniedTier },
+		});
+	});
 	describe("capabilities", () => {
 		// Every command's capability must be registered, so the tests add theirs to the ones features need.
 		const DOOR = [
@@ -352,8 +403,6 @@ describe("buildCore", () => {
 			SPACESTATE_CAPABILITY,
 			PARKING_CAPABILITY,
 			OPENR_CAPABILITY,
-			FOOD_CAPABILITY,
-			IM_HUNGRY_CAPABILITY,
 			DOORBELL_CAPABILITY,
 		];
 		const person = { id: IDS.member, displayName: "Grace", handle: "grace", isBot: false };
@@ -375,8 +424,6 @@ describe("buildCore", () => {
 				"spacestate",
 				"parking",
 				"openr",
-				"food-wishlist",
-				"im-hungry",
 				"doorbell",
 			]);
 			const listed = await runAdmin(core.dispatcher, "list", {});
