@@ -21,6 +21,7 @@ import type { AttendanceStore } from "../services/attendance.ts";
 import type { DoorbellSettings } from "../services/doorbell-settings.ts";
 import type { FoodWishlistStore } from "../services/food-wishlist.ts";
 import type { HomeDeviceStore } from "../services/home-devices.ts";
+import type { ImHungryStore } from "../services/im-hungry.ts";
 import type { InfoTopic } from "../services/info-content.ts";
 import type { KindSwitch } from "../services/kind-switch.ts";
 import { ParkingActivity } from "../services/parking-activity.ts";
@@ -40,6 +41,7 @@ import { createFishbotFeature } from "./fishbot/index.ts";
 import { createFoodFeature } from "./food/index.ts";
 import { createHelpFeature } from "./help/index.ts";
 import { createHomeFeature } from "./home/index.ts";
+import { createImHungryFeature } from "./im-hungry/index.ts";
 import { createInfoFeature } from "./info/index.ts";
 import { createOpenrFeature, type OpenrDoor, openrGate } from "./openr/index.ts";
 import { createParkingFeature } from "./parking/index.ts";
@@ -114,6 +116,8 @@ export type FeatureDeps = {
 	foodWishlist: FoodWishlistStore;
 	/** Optional channel for out-of-stock alerts to admins. Returns undefined when off. */
 	foodAlertChannelId: () => string | undefined;
+	/** Places to eat near the space (`data/im-hungry.yaml`). */
+	imHungry: ImHungryStore;
 	/** The doorbell: pixel-phone's call events, where they're posted, and how to answer. */
 	doorbell: {
 		events: DoorbellEvents;
@@ -194,6 +198,10 @@ export function buildFeatures(deps: FeatureDeps): Feature[] {
 			wishlist: deps.foodWishlist,
 			poster: deps.channelPosts,
 			alertChannelId: deps.foodAlertChannelId,
+			logger: deps.logger,
+		}),
+		createImHungryFeature({
+			store: deps.imHungry,
 			logger: deps.logger,
 		}),
 		createHomeFeature({

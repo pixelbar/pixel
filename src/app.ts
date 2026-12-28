@@ -39,6 +39,7 @@ import { AttendanceStore } from "./services/attendance.ts";
 import { DoorbellSettings } from "./services/doorbell-settings.ts";
 import { FoodWishlistStore } from "./services/food-wishlist.ts";
 import { HomeDeviceStore } from "./services/home-devices.ts";
+import { ImHungryStore } from "./services/im-hungry.ts";
 import { infoVariables, loadInfoTopics } from "./services/info-content.ts";
 import { KindSwitch } from "./services/kind-switch.ts";
 import { ParkingBookingStore } from "./services/parking-bookings.ts";
@@ -252,6 +253,12 @@ export function buildCore(
 		logger,
 	});
 	if (foodWishlist.problem) reporter.captureBackground(new Error(foodWishlist.problem), "food");
+	// Invalid places file doesn't stop Pixel: nothing is changed until it's fixed.
+	const imHungry = new ImHungryStore({
+		file: join(config.dataDir, "im-hungry.yaml"),
+		logger,
+	});
+	if (imHungry.problem) reporter.captureBackground(new Error(imHungry.problem), "im-hungry");
 	const identity = new IdentityService(
 		[new ConfigTierSource(access)],
 		[new StoreCapabilitySource(access)],
@@ -321,6 +328,7 @@ export function buildCore(
 		logger,
 		foodWishlist,
 		foodAlertChannelId: () => announcementRouteStore.getNotifications().foodAlert,
+		imHungry,
 		doorbell: { events: doorbell, settings: doorbellSettings, accept: options.doorbellAccept },
 	});
 	for (const feature of features) registry.register(feature);

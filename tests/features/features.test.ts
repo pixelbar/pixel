@@ -32,6 +32,7 @@ import { AttendanceStore } from "../../src/services/attendance.ts";
 import { DoorbellSettings } from "../../src/services/doorbell-settings.ts";
 import { FoodWishlistStore } from "../../src/services/food-wishlist.ts";
 import { HomeDeviceStore } from "../../src/services/home-devices.ts";
+import { ImHungryStore } from "../../src/services/im-hungry.ts";
 import { KindSwitch } from "../../src/services/kind-switch.ts";
 import { ScheduleStore } from "../../src/services/schedules.ts";
 import type { SpaceStatus } from "../../src/services/space-status.ts";
@@ -109,6 +110,7 @@ const deps = () => ({
 	logger: silentLogger,
 	foodWishlist: new FoodWishlistStore({ logger: silentLogger }),
 	foodAlertChannelId: () => undefined,
+	imHungry: new ImHungryStore({ logger: silentLogger }),
 	doorbell: {
 		events: new DoorbellEvents({ logger: silentLogger, reporter: nullErrorReporter }),
 		settings: new DoorbellSettings({ logger: silentLogger }),
@@ -258,6 +260,7 @@ describe("buildFeatures", () => {
 			"food",
 			"ha",
 			"help",
+			"im-hungry",
 			"info",
 			"openr",
 			"park",
