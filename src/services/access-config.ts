@@ -132,17 +132,32 @@ export function parseMembers(source: string, file: string): MembersFile {
 	};
 }
 
+// These grants are redundant. Preserve old individual denials until an admin lifts them.
+const retired = new Map<string, "food" | "im-hungry">([
+	["food-wishlist", "food"],
+	["im-hungry", "im-hungry"],
+]);
+export function currentGrants(names: readonly string[] = []) {
+	return names.filter((name) => !retired.has(name));
+}
+
 export function toRecord(entry: MemberEntry): MemberRecord {
+	const restrictions = [...(entry.restrictions ?? [])];
+	for (const [name, feature] of retired) {
+		if (entry.revoked?.includes(name) && !restrictions.some((r) => r.feature === feature))
+			restrictions.push({ feature });
+	}
+
 	return {
 		ids: entry.ids,
 		tier: entry.tier,
 		...(entry.pendingRoles ? { pendingRoles: entry.pendingRoles } : {}),
 		...(entry.note !== undefined ? { note: entry.note } : {}),
-		capabilities: entry.capabilities ?? [],
+		capabilities: currentGrants(entry.capabilities),
 		revoked: entry.revoked ?? [],
-		...(entry.restrictions
+		...(restrictions.length
 			? {
-					restrictions: entry.restrictions.map(({ feature, until }) => ({
+					restrictions: restrictions.map(({ feature, until }) => ({
 						feature,
 						...(until ? { until } : {}),
 					})),
@@ -247,7 +262,13 @@ export function buildAccessConfig(
 	});
 	for (const userId of adminIds) discord.set(userId, "admin");
 
-	return { discord, records, tierCapabilities: tiers, counts, warnings: [] };
+	return {
+		discord,
+		records,
+		tierCapabilities: { friend: currentGrants(tiers.friend), member: currentGrants(tiers.member) },
+		counts,
+		warnings: [],
+	};
 }
 
 /** Each ID may appear once across all entries of a file. Messages name positions, never IDs. */

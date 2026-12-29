@@ -7,14 +7,14 @@ import type { Args } from "../../../src/core/command.ts";
 import { silentLogger } from "../../../src/core/logger.ts";
 import type { Reply } from "../../../src/core/reply.ts";
 import type { Control } from "../../../src/core/ui.ts";
-import { createFoodFeature, FOOD_CAPABILITY } from "../../../src/features/food/index.ts";
+import { createFoodFeature } from "../../../src/features/food/index.ts";
 import { FoodWishlistStore } from "../../../src/services/food-wishlist.ts";
 import { IDS, plain, principal } from "../../../src/testing/fixtures.ts";
 
 const NOW = new Date("2026-11-16T12:00:00Z");
-const alice = principal("member", { userId: IDS.member, displayName: "Alice" }, ["food-wishlist"]);
-const bob = principal("member", { userId: IDS.friend, displayName: "Bob" }, ["food-wishlist"]);
-const admin = principal("admin", { userId: IDS.admin, displayName: "Admin" }, ["food-wishlist"]);
+const alice = principal("member", { userId: IDS.member, displayName: "Alice" });
+const bob = principal("friend", { userId: IDS.friend, displayName: "Bob" });
+const admin = principal("admin", { userId: IDS.admin, displayName: "Admin" });
 
 function setup(options: { alertChannelId?: string; now?: () => Date } = {}) {
 	const wishlist = new FoodWishlistStore({ logger: silentLogger });
@@ -99,20 +99,17 @@ const emptySnapshot = (reply: Reply, label: string) => {
 };
 
 describe("/food", () => {
-	it("declares the capability", () => {
-		expect(FOOD_CAPABILITY.name).toBe("food-wishlist");
-	});
-
-	it("requires member tier and the capability", () => {
+	it("opens the wishlist to friends and reserves moderation for admins", () => {
 		const { feature } = setup();
-		const food = feature.commands?.[0];
-		expect(food?.access).toEqual({
-			minTier: "member",
-			capability: "food-wishlist",
-			restriction: "food",
-		});
+		expect(feature.commands?.[0]?.access).toEqual({ minTier: "friend", restriction: "food" });
+		for (const a of feature.actions ?? [])
+			expect(a.access).toEqual({
+				restriction: "food",
+				minTier: /^food\.(admin|remove-admin|empty|comments|clear-stock)/.test(a.name)
+					? "admin"
+					: "friend",
+			});
 	});
-
 	it("shows an empty wishlist", async () => {
 		const { run } = setup();
 		const reply = await run({}, alice);

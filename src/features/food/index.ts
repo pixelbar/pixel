@@ -1,12 +1,12 @@
 import { createHash } from "node:crypto";
 import { actorLogFields, actorRef, type Principal } from "../../core/access.ts";
-import type { CapabilityDefinition } from "../../core/capabilities.ts";
 import type { ChannelPosts } from "../../core/channel-posts.ts";
 import type { CommandOption, PlainCommand } from "../../core/command.ts";
 import { UserFacingError } from "../../core/errors.ts";
 import type { Feature } from "../../core/feature.ts";
 import { escapeMarkdown } from "../../core/format.ts";
 import type { Logger } from "../../core/logger.ts";
+import type { ErrorReporter } from "../../core/ports/error-reporter.ts";
 import type { Embed, Reply } from "../../core/reply.ts";
 import type {
 	ActionContext,
@@ -26,16 +26,7 @@ import {
 } from "../../services/food-wishlist.ts";
 import { findSimilar, findSoftMatch } from "./similar.ts";
 
-export const FOOD_CAPABILITY: CapabilityDefinition = {
-	name: "food-wishlist",
-	description: "Manage the hackerspace's food wishlist",
-};
-
-const ACCESS = {
-	restriction: "food" as const,
-	minTier: "member" as const,
-	capability: FOOD_CAPABILITY.name,
-};
+const ACCESS = { restriction: "food", minTier: "friend" } as const;
 
 /** Items on one page of a select (Discord shows at most 25). */
 export const PAGE_SIZE = UI_LIMITS.options;
@@ -102,6 +93,7 @@ export type FoodDeps = {
 	/** Optional channel ID for wishlist adds/removes, out-of-stock reports and empties. Read fresh each alert. */
 	alertChannelId?: () => string | undefined;
 	logger: Logger;
+	reporter?: Pick<ErrorReporter, "count">;
 	now?: () => Date;
 };
 
@@ -529,7 +521,7 @@ export function createFoodFeature(deps: FoodDeps): Feature {
 		logger.info(
 			{
 				event: "food.requester_added",
-				item: item.name,
+
 				...actorLogFields(principal),
 			},
 			"joined a wishlist item request",
@@ -573,7 +565,7 @@ export function createFoodFeature(deps: FoodDeps): Feature {
 			logger.info(
 				{
 					event: "food.requester_added",
-					item: target.name,
+
 					...actorLogFields(principal),
 				},
 				"joined a wishlist item request",
@@ -594,6 +586,7 @@ export function createFoodFeature(deps: FoodDeps): Feature {
 		}
 
 		const item = deps.wishlist.request(trimmed, by);
+		deps.reporter?.count?.("pixel.community", { event: "wishlist-added", tier: principal.tier });
 		logger.info(
 			{
 				event: "food.item_added",
@@ -1349,20 +1342,24 @@ export function createFoodFeature(deps: FoodDeps): Feature {
 		handler: async (ctx) => handler(ctx),
 	});
 
+	const adminAction = (...args: Parameters<typeof action>): ActionDefinition => ({
+		...action(...args),
+		access: { ...ACCESS, minTier: "admin" },
+	});
 	const actions: ActionDefinition[] = [
 		action(ACTIONS.home, [], (ctx) => ({
 			reply: createPanel([], ctx.principal),
 		})),
 
-		action(ACTIONS.adminTools, [], (ctx) => ({
+		adminAction(ACTIONS.adminTools, [], (ctx) => ({
 			reply: adminToolsPanel(ctx.principal),
 		})),
 
-		action(ACTIONS.adminWishlist, [], (ctx) => ({
+		adminAction(ACTIONS.adminWishlist, [], (ctx) => ({
 			reply: adminWishlistPanel(ctx.principal),
 		})),
 
-		action(ACTIONS.adminOutOfStock, [], (ctx) => ({
+		adminAction(ACTIONS.adminOutOfStock, [], (ctx) => ({
 			reply: adminOutOfStockPanel(ctx.principal),
 		})),
 
@@ -1429,7 +1426,7 @@ export function createFoodFeature(deps: FoodDeps): Feature {
 					ctx.logger.info(
 						{
 							event: result.itemRemains ? "food.requester_removed" : "food.item_removed",
-							item: option.name,
+
 							...actorLogFields(ctx.principal),
 						},
 						result.itemRemains
@@ -1459,7 +1456,7 @@ export function createFoodFeature(deps: FoodDeps): Feature {
 				ctx.logger.info(
 					{
 						event: "food.out_of_stock_cleared",
-						item: option.name,
+
 						...actorLogFields(ctx.principal),
 					},
 					"cleared an item from out of stock",
@@ -1492,11 +1489,11 @@ export function createFoodFeature(deps: FoodDeps): Feature {
 			return { reply: await onPanel(ctx.principal, () => notices) };
 		}),
 
-		action(ACTIONS.removeAdminPick, [pageArg], (ctx) => ({
+		adminAction(ACTIONS.removeAdminPick, [pageArg], (ctx) => ({
 			reply: removeAdminPickPanel(ctx.principal, Number(ctx.args.page ?? 0)),
 		})),
 
-		action(ACTIONS.removeAdmin, [itemArg], async (ctx) => {
+		adminAction(ACTIONS.removeAdmin, [itemArg], async (ctx) => {
 			if (!isAdmin(ctx.principal)) {
 				throw new UserFacingError("Only admins can remove items.");
 			}
@@ -1518,7 +1515,7 @@ export function createFoodFeature(deps: FoodDeps): Feature {
 			ctx.logger.info(
 				{
 					event: "food.item_removed_admin",
-					item: existing.name,
+
 					...actorLogFields(ctx.principal),
 				},
 				"removed an item from the food wishlist (admin)",
@@ -1573,17 +1570,19 @@ export function createFoodFeature(deps: FoodDeps): Feature {
 					]),
 				};
 			}
+			const previousCount = deps.wishlist.outOfStock().length;
 			const item = deps.wishlist.reportOutOfStock(itemName, by, now());
-
-			const wasNew =
-				item.reportedBy.ref === by.ref && item.reportedAt.getTime() === now().getTime();
-
+			const wasNew = deps.wishlist.outOfStock().length > previousCount;
 			const alertChannelId = deps.alertChannelId?.();
 			if (wasNew) {
+				deps.reporter?.count?.("pixel.community", {
+					event: "stock-reported",
+					tier: ctx.principal.tier,
+				});
 				ctx.logger.info(
 					{
 						event: "food.out_of_stock_reported",
-						item: item.name,
+
 						...actorLogFields(ctx.principal),
 					},
 					"reported an item out of stock",
@@ -1606,11 +1605,11 @@ export function createFoodFeature(deps: FoodDeps): Feature {
 			return { reply: await onPanel(ctx.principal, () => [message]) };
 		}),
 
-		action(ACTIONS.clearStockPick, [pageArg], (ctx) => ({
+		adminAction(ACTIONS.clearStockPick, [pageArg], (ctx) => ({
 			reply: clearStockPickPanel(ctx.principal, Number(ctx.args.page ?? 0)),
 		})),
 
-		action(ACTIONS.clearStock, [itemArg], async (ctx) => {
+		adminAction(ACTIONS.clearStock, [itemArg], async (ctx) => {
 			if (!isAdmin(ctx.principal)) {
 				throw new UserFacingError("Only admins can clear items from out of stock.");
 			}
@@ -1637,7 +1636,7 @@ export function createFoodFeature(deps: FoodDeps): Feature {
 			ctx.logger.info(
 				{
 					event: "food.out_of_stock_cleared",
-					item: existing.name,
+
 					...actorLogFields(ctx.principal),
 				},
 				"cleared an item from out of stock (admin)",
@@ -1669,11 +1668,11 @@ export function createFoodFeature(deps: FoodDeps): Feature {
 			return { reply: await onPanel(ctx.principal, () => notices) };
 		}),
 
-		action(ACTIONS.emptyWishlistConfirm, [], (ctx) => ({
+		adminAction(ACTIONS.emptyWishlistConfirm, [], (ctx) => ({
 			reply: emptyWishlistConfirmPanel(ctx.principal),
 		})),
 
-		action(ACTIONS.emptyWishlist, [snapshotArg], async (ctx) => {
+		adminAction(ACTIONS.emptyWishlist, [snapshotArg], async (ctx) => {
 			if (!isAdmin(ctx.principal)) {
 				throw new UserFacingError("Only admins can empty the wishlist.");
 			}
@@ -1730,11 +1729,11 @@ export function createFoodFeature(deps: FoodDeps): Feature {
 			return { reply: await onPanel(ctx.principal, () => notices) };
 		}),
 
-		action(ACTIONS.emptyOutOfStockConfirm, [], (ctx) => ({
+		adminAction(ACTIONS.emptyOutOfStockConfirm, [], (ctx) => ({
 			reply: emptyOutOfStockConfirmPanel(ctx.principal),
 		})),
 
-		action(ACTIONS.emptyOutOfStock, [snapshotArg], async (ctx) => {
+		adminAction(ACTIONS.emptyOutOfStock, [snapshotArg], async (ctx) => {
 			if (!isAdmin(ctx.principal)) {
 				throw new UserFacingError("Only admins can empty the out-of-stock list.");
 			}
@@ -1795,11 +1794,11 @@ export function createFoodFeature(deps: FoodDeps): Feature {
 			return { reply: await onPanel(ctx.principal, () => notices) };
 		}),
 
-		action(ACTIONS.commentsPick, [pageArg], (ctx) => ({
+		adminAction(ACTIONS.commentsPick, [pageArg], (ctx) => ({
 			reply: commentsPickPanel(ctx.principal, Number(ctx.args.page ?? 0)),
 		})),
 
-		action(ACTIONS.commentsView, [itemArg], (ctx) => {
+		adminAction(ACTIONS.commentsView, [itemArg], (ctx) => {
 			const itemName = String(ctx.args.item || "").trim();
 			if (!itemName) {
 				return { reply: commentsPickPanel(ctx.principal, 0, "⚠️ Please choose an item.") };
@@ -1807,7 +1806,7 @@ export function createFoodFeature(deps: FoodDeps): Feature {
 			return { reply: commentsViewPanel(ctx.principal, itemName) };
 		}),
 
-		action(ACTIONS.commentsAddForm, [itemArg], (ctx) => {
+		adminAction(ACTIONS.commentsAddForm, [itemArg], (ctx) => {
 			const itemName = String(ctx.args.item || "").trim();
 			if (!itemName) {
 				throw new UserFacingError("Please choose an item.");
@@ -1815,7 +1814,7 @@ export function createFoodFeature(deps: FoodDeps): Feature {
 			return { form: commentsAddForm(itemName) };
 		}),
 
-		action(
+		adminAction(
 			ACTIONS.commentsAdd,
 			[itemArg, { name: "text", description: "Comment text", type: "string", required: true }],
 			async (ctx) => {
@@ -1847,7 +1846,7 @@ export function createFoodFeature(deps: FoodDeps): Feature {
 				ctx.logger.info(
 					{
 						event: "food.comment_added",
-						item: itemName,
+
 						...actorLogFields(ctx.principal),
 					},
 					"added a comment to a wishlist item (admin)",
@@ -1859,7 +1858,7 @@ export function createFoodFeature(deps: FoodDeps): Feature {
 			},
 		),
 
-		action(
+		adminAction(
 			ACTIONS.commentsEditForm,
 			[itemArg, { name: "index", description: "Comment index", type: "string", required: true }],
 			(ctx) => {
@@ -1885,7 +1884,7 @@ export function createFoodFeature(deps: FoodDeps): Feature {
 			},
 		),
 
-		action(
+		adminAction(
 			ACTIONS.commentsEdit,
 			[
 				itemArg,
@@ -1924,7 +1923,7 @@ export function createFoodFeature(deps: FoodDeps): Feature {
 				ctx.logger.info(
 					{
 						event: "food.comment_edited",
-						item: itemName,
+
 						...actorLogFields(ctx.principal),
 					},
 					"edited a comment on a wishlist item (admin)",
@@ -1936,7 +1935,7 @@ export function createFoodFeature(deps: FoodDeps): Feature {
 			},
 		),
 
-		action(
+		adminAction(
 			ACTIONS.commentsRemove,
 			[itemArg, { name: "index", description: "Comment index", type: "string", required: true }],
 			async (ctx) => {
@@ -1961,7 +1960,7 @@ export function createFoodFeature(deps: FoodDeps): Feature {
 				ctx.logger.info(
 					{
 						event: "food.comment_removed",
-						item: itemName,
+
 						...actorLogFields(ctx.principal),
 					},
 					"removed a comment from a wishlist item (admin)",

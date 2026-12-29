@@ -1,11 +1,11 @@
 import { createHash } from "node:crypto";
 import { actorLogFields, actorRef, type Principal } from "../../core/access.ts";
-import type { CapabilityDefinition } from "../../core/capabilities.ts";
 import type { CommandOption, PlainCommand } from "../../core/command.ts";
 import { UserFacingError } from "../../core/errors.ts";
 import type { Feature } from "../../core/feature.ts";
 import { escapeMarkdown } from "../../core/format.ts";
 import type { Logger } from "../../core/logger.ts";
+import type { ErrorReporter } from "../../core/ports/error-reporter.ts";
 import type { Embed, Reply } from "../../core/reply.ts";
 import type {
 	ActionContext,
@@ -20,16 +20,7 @@ import { UI_LIMITS } from "../../core/ui.ts";
 import type { ImHungryStore, Place } from "../../services/im-hungry.ts";
 import { findSimilar, findSoftMatch } from "./similar.ts";
 
-export const IM_HUNGRY_CAPABILITY: CapabilityDefinition = {
-	name: "im-hungry",
-	description: "Suggest and vote on places to eat near the hackerspace",
-};
-
-const ACCESS = {
-	restriction: "im-hungry" as const,
-	minTier: "member" as const,
-	capability: IM_HUNGRY_CAPABILITY.name,
-};
+const ACCESS = { restriction: "im-hungry", minTier: "guest" } as const;
 
 /** Places on one page of a select (Discord shows at most 25). */
 export const PAGE_SIZE = UI_LIMITS.options;
@@ -47,6 +38,8 @@ const ACTIONS = {
 	home: "im-hungry.home",
 	addForm: "im-hungry.add-form",
 	add: "im-hungry.add",
+	suggest: "im-hungry.suggest",
+	suggestNew: "im-hungry.suggest-new",
 	/** Add the typed name even when something similar is already on the list. */
 	addNew: "im-hungry.add-new",
 	vote: "im-hungry.vote",
@@ -67,6 +60,7 @@ const PICK_KEY = /^[A-Za-z0-9_-]{16}$/;
 export type ImHungryDeps = {
 	store: ImHungryStore;
 	logger: Logger;
+	reporter?: Pick<ErrorReporter, "count">;
 	now?: () => Date;
 };
 
@@ -217,6 +211,12 @@ const addForm: Form = {
 			required: false,
 		},
 	],
+};
+
+const guestForm: Form = {
+	...addForm,
+	submit: { action: ACTIONS.suggest },
+	fields: addForm.fields.filter((field) => field.name !== "link"),
 };
 
 const nameArg: CommandOption = {
@@ -387,6 +387,23 @@ export function createImHungryFeature(deps: ImHungryDeps): Feature {
 	): Promise<ActionResult> {
 		usable();
 		const trimmed = placeName.trim();
+		// Keep URLs out of guest names and notes as well as the dedicated field.
+		if (
+			principal.tier === "guest" &&
+			(linkRaw.trim() ||
+				[trimmed, noteRaw].some((value) =>
+					/(?:[a-z][a-z0-9+.-]*:\/\/|www\.|[\p{L}\d-]+\.[\p{L}]{2,}\b)/iu.test(
+						value.normalize("NFKC"),
+					),
+				))
+		) {
+			return {
+				reply: createPanel(
+					["Only friends and members can add links. Leave the URL out and try again."],
+					principal,
+				),
+			};
+		}
 		if (!trimmed) {
 			return { reply: createPanel(["⚠️ Please provide a place name."], principal) };
 		}
@@ -459,6 +476,7 @@ export function createImHungryFeature(deps: ImHungryDeps): Feature {
 		}
 
 		const place = deps.store.add(trimmed, by, now(), { note, link });
+		deps.reporter?.count?.("pixel.community", { event: "place-added", tier: principal.tier });
 		logger.info(
 			{
 				event: "im_hungry.place_added",
@@ -521,7 +539,9 @@ export function createImHungryFeature(deps: ImHungryDeps): Feature {
 			]);
 		}
 		controls.push([
-			button("Add as new", ACTIONS.addNew, { name: typed, note, link }, "success"),
+			principal.tier === "guest"
+				? button("Add as new", ACTIONS.suggestNew, { name: typed, note }, "success")
+				: button("Add as new", ACTIONS.addNew, { name: typed, note, link }, "success"),
 			button("Cancel", ACTIONS.home),
 		]);
 
@@ -848,39 +868,40 @@ export function createImHungryFeature(deps: ImHungryDeps): Feature {
 		handler: async (ctx) => handler(ctx),
 	});
 
+	const adminAction = (...args: Parameters<typeof action>): ActionDefinition => ({
+		...action(...args),
+		access: { ...ACCESS, minTier: "admin" },
+	});
 	const actions: ActionDefinition[] = [
 		action(ACTIONS.home, [pageArg], (ctx) => ({
 			reply: createPanel([], ctx.principal, Number(ctx.args.page ?? 0)),
 		})),
 
-		action(ACTIONS.adminTools, [], (ctx) => ({
+		adminAction(ACTIONS.adminTools, [], (ctx) => ({
 			reply: adminToolsPanel(ctx.principal),
 		})),
 
-		action(ACTIONS.addForm, [], () => ({ form: addForm })),
-
-		action(ACTIONS.add, [nameArg, noteArg, linkArg], (ctx) =>
-			addPlace(
-				ctx.principal,
-				String(ctx.args.name || ""),
-				String(ctx.args.note || ""),
-				String(ctx.args.link || ""),
-				ctx.logger,
-				false,
-			),
-		),
-
-		action(ACTIONS.addNew, [nameArg, noteArg, linkArg], (ctx) =>
-			addPlace(
-				ctx.principal,
-				String(ctx.args.name || ""),
-				String(ctx.args.note || ""),
-				String(ctx.args.link || ""),
-				ctx.logger,
-				true,
-			),
-		),
-
+		action(ACTIONS.addForm, [], ({ principal }) => ({
+			form: principal.tier === "guest" ? guestForm : addForm,
+		})),
+		...[false, true].flatMap((forceNew) => {
+			const submit = (ctx: ActionContext) =>
+				addPlace(
+					ctx.principal,
+					String(ctx.args.name ?? ""),
+					String(ctx.args.note ?? ""),
+					String(ctx.args.link ?? ""),
+					ctx.logger,
+					forceNew,
+				);
+			return [
+				action(forceNew ? ACTIONS.suggestNew : ACTIONS.suggest, [nameArg, noteArg], submit),
+				{
+					...action(forceNew ? ACTIONS.addNew : ACTIONS.add, [nameArg, noteArg, linkArg], submit),
+					access: { ...ACCESS, minTier: "friend" as const },
+				},
+			];
+		}),
 		action(ACTIONS.vote, [nameArg], async (ctx) => {
 			const placeId = String(ctx.args.name || "").trim();
 			if (!placeId) {
@@ -958,11 +979,11 @@ export function createImHungryFeature(deps: ImHungryDeps): Feature {
 			return { reply: createPanel(notices, ctx.principal) };
 		}),
 
-		action(ACTIONS.removeAdminPick, [pageArg], (ctx) => ({
+		adminAction(ACTIONS.removeAdminPick, [pageArg], (ctx) => ({
 			reply: removeAdminPickPanel(ctx.principal, Number(ctx.args.page ?? 0)),
 		})),
 
-		action(ACTIONS.removeAdmin, [nameArg], async (ctx) => {
+		adminAction(ACTIONS.removeAdmin, [nameArg], async (ctx) => {
 			if (!isAdmin(ctx.principal)) {
 				throw new UserFacingError("Only admins can remove places.");
 			}
@@ -996,11 +1017,11 @@ export function createImHungryFeature(deps: ImHungryDeps): Feature {
 			};
 		}),
 
-		action(ACTIONS.emptyConfirm, [], (ctx) => ({
+		adminAction(ACTIONS.emptyConfirm, [], (ctx) => ({
 			reply: emptyConfirmPanel(ctx.principal),
 		})),
 
-		action(ACTIONS.empty, [snapshotArg], async (ctx) => {
+		adminAction(ACTIONS.empty, [snapshotArg], async (ctx) => {
 			if (!isAdmin(ctx.principal)) {
 				throw new UserFacingError("Only admins can empty the list.");
 			}

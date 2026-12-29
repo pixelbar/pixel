@@ -93,9 +93,39 @@ Sneak a cookie away from Fishbot.
 
 </PxCommand>
 
-## Members
+### Places to eat
 
-For paid members. Commands marked Friend also work with a friend membership.
+<PxCommand :level="4" sig="/im-hungry" tier="guest" reply="private">
+
+Vote for nearby places to eat or suggest one. Friends and members can include a map or menu link.
+
+</PxCommand>
+
+<PxPanel
+	command="/im-hungry"
+	:embeds="[{ title: 'I\'m hungry', lines: ['Good places to eat near the hackerspace. Add one, vote for favourites, and the list rises by votes. This is distinct from `/food`, which is snacks stocked in the space.'] }, { title: 'Places', lines: ['• **Wok to Walk** · 3 votes · you voted', '  Thai · 5 min walk', '  https://maps.example/wok', '• **Bagels & Beans** · 1 vote', '  Coffee and sandwiches'] }]"
+	:rows="[[{ select: 'Vote for a place…' }], [{ label: 'Add a place', style: 'success' }, { label: 'Remove my vote…' }], [{ label: 'Refresh' }]]"
+	caption="The places list ranked by votes, with Vote, Add and Remove my vote."
+/>
+
+**Add a place** counts as your first vote. Each person gets one vote per place. **Remove my vote…** drops the place if yours was the last vote. Admins can remove a place or clear the list.
+
+## Friends and members {#members}
+
+### Food at the space
+
+<PxCommand :level="4" sig="/food" tier="friend" reply="private">
+
+Ask for snacks, back someone else's request or report an empty shelf. People who can open the list see who asked. **Clear my items…** lets you withdraw a request or report.
+
+</PxCommand>
+
+<PxPanel
+ command="/food"
+ :embeds="[{title:'Food',lines:['The wishlist is for food you’d like the hackerspace to stock.']},{title:'Wishlist',lines:['• **Pretzels** (requested by Example member)']}]"
+ :rows="[[{select:'+1 an existing item…'}],[{label:'Add wishlist item',style:'success'},{label:'Report out of stock',style:'danger'},{label:'Clear my items…'}],[{label:'Refresh'}]]"
+ caption="The food wishlist. Choose an item to add your name, or report a shortage."
+/>
 
 ### Home Assistant
 
@@ -218,25 +248,6 @@ On the draft, choose **which answers count as coming** (the first one does to be
 />
 
 Anyone in the server can answer, once: pressing another answer switches, and pressing yours again takes it back. Pixel tells you privately what you picked. Your name shows on the poll and in its results, like a Discord poll's voters. The buttons keep working when Pixel restarts, and go when the poll closes.
-
-### Places to eat
-
-Suggestions for restaurants, cafes and takeaways near the hackerspace. This needs the `im-hungry` capability. Distinct from `/food`, which is snacks stocked in the space.
-
-<PxCommand :level="4" sig="/im-hungry" tier="member" reply="private" :caps="['im-hungry']">
-
-Opens the places list, sorted by votes. Everything else is buttons, menus and forms in Pixel's reply.
-
-</PxCommand>
-
-The list shows each place's name, vote count, optional note and link. Places you've voted for say so. Pick one from **Vote for a place…** to add your vote (one per place; remove it again with **Remove my vote…**). **Add a place** opens a form for the name, an optional short note (cuisine or tip) and an optional http(s) link. Adding also records your vote. Near-duplicate names offer voting for the existing place first. If you're the last voter and you remove your vote, the place leaves the list. Admins get **Admin tools…** to remove any place or empty the list.
-
-<PxPanel
-	command="/im-hungry"
-	:embeds="[{ title: 'I\'m hungry', lines: ['Good places to eat near the hackerspace. Add one, vote for favourites, and the list rises by votes. This is distinct from `/food`, which is snacks stocked in the space.'] }, { title: 'Places', lines: ['• **Wok to Walk** · 3 votes · you voted', '  Thai · 5 min walk', '  https://maps.example/wok', '• **Bagels & Beans** · 1 vote', '  Coffee and sandwiches'] }]"
-	:rows="[[{ select: 'Vote for a place…' }], [{ label: 'Add a place', style: 'success' }, { label: 'Remove my vote…' }], [{ label: 'Refresh' }]]"
-	caption="The places list ranked by votes, with Vote, Add and Remove my vote."
-/>
 
 ### Parking
 

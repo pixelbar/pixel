@@ -196,12 +196,14 @@ export function buildFeatures(deps: FeatureDeps): Feature[] {
 		}),
 		createFoodFeature({
 			wishlist: deps.foodWishlist,
+			reporter: deps.reporter,
 			poster: deps.channelPosts,
 			alertChannelId: deps.foodAlertChannelId,
 			logger: deps.logger,
 		}),
 		createImHungryFeature({
 			store: deps.imHungry,
+			reporter: deps.reporter,
 			logger: deps.logger,
 		}),
 		createHomeFeature({
