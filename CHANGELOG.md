@@ -9,6 +9,8 @@ Until 1.0.0, releases stay on 0.x: `Added` bumps minor, `Fixed`/`Changed` (and t
 
 ## [Unreleased]
 
+## [0.31.0] - 2026-12-29
+
 ### Added
 
 - Admins can restrict one community feature for a person, including a guest, for a day, a week, 30 days or until lifted. Use `/admin` → People → **Restrictions…**.
@@ -507,7 +509,8 @@ Phase 1 as shipped on `main` through 2026-10-09. Item dates are merge or commit 
 - Sentry traces, profiles, sessions and runtime metrics (2026-10-08, #69).
 - Infra overview with Azure and GitHub diagrams (2026-10-09, #75).
 
-[Unreleased]: https://github.com/pixelbar/pixel/compare/v0.30.0...HEAD
+[Unreleased]: https://github.com/pixelbar/pixel/compare/v0.31.0...HEAD
+[0.31.0]: https://github.com/pixelbar/pixel/compare/v0.30.0...v0.31.0
 [0.30.0]: https://github.com/pixelbar/pixel/compare/v0.29.0...v0.30.0
 [0.29.0]: https://github.com/pixelbar/pixel/compare/v0.28.1...v0.29.0
 [0.28.1]: https://github.com/pixelbar/pixel/compare/v0.28.0...v0.28.1
