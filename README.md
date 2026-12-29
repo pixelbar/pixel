@@ -8,7 +8,9 @@ Pixel is a helpful assistant bot for members and visitors of the [Pixelbar](http
 
 Pixel starts on Discord. Its core doesn't depend on any platform. Mastodon is an optional outbound publisher (toots when the space opens or closes). Interactive platforms such as Telegram can be added later as separate adapters.
 
-> **Status:** phase 1 in progress. The core, the access lists and the Discord adapter work, with `/help`, `/ping`, `/status` (live from SpaceAPI), `/whoami` and `/admin` (`status`, `reload`, `level set`, `level get`, `sync`, `capabilities`, `doors`), plus open/closed announcements in Discord, `/events` (from the server's scheduled events), `/info` (short answers about Pixelbar), `/wiki` (search Pixelbar's wiki, with buttons for its top pages), `/schedule` (messages and native polls posted in a channel once or on a repeat, for people with the `schedule-posts` capability), `/spacestate` (set the space open or closed, for members with the `spacestate` capability), `/park` and `/parking` (a parking spot at the gate, for members with the `parking` capability; admins manage spots with `/admin` → Parking) and `/ha` (a panel of the Home Assistant devices you may see; lights and switches if you hold the capability; doors for members with `ha-doors`). See [`docs/architecture.md`](docs/architecture.md), [`docs/identity-and-access.md`](docs/identity-and-access.md) and [`docs/home-assistant.md`](docs/home-assistant.md). To hide admin commands from other people in Discord, see [`docs/discord-command-visibility.md`](docs/discord-command-visibility.md).
+Run `/whoami` to see your commands, extra permissions and any restrictions. Everyone can suggest places to eat. Friends and members can request snacks. Scheduling, parking and device control need a grant.
+
+See the [access guide](docs/guide/tiers.md), [architecture](docs/architecture.md), [access rules](docs/identity-and-access.md), [Home Assistant setup](docs/home-assistant.md) and [Discord command visibility](docs/discord-command-visibility.md).
 
 ## Stack
 
@@ -90,7 +92,7 @@ The text of the answer, in markdown…
 Tiers come from two YAML files. **They are gitignored, because they contain personal data.**
 
 - `config/admins.yaml`: Pixel admins, each with `ids` like `["discord:<id>"]` (the same shape as `members.yaml`). Each admin also needs a `members.yaml` entry holding the same ids.
-- `config/members.yaml`: paying `member` and `friend` memberships (Discord ID and tier), plus optional capabilities. **Pixel rewrites this file** when admins change tiers, keeping a `.bak` of the previous version, so it needs a writable location. Hand edits are still fine, and `/admin` → **Reload the access lists** picks them up.
+- `config/members.yaml`: paying `member` and `friend` memberships (Discord ID and tier), plus optional grants, revocations and feature restrictions. Guests can have a record too. **Pixel rewrites this file** when admins change tiers, keeping a `.bak` of the previous version, so it needs a writable location. Hand edits are still fine, and `/admin` → **Reload the access lists** picks them up.
 
 Everyone else is a `guest`.
 
@@ -100,7 +102,7 @@ Discord IDs **must be quoted strings**, because unquoted numbers lose precision.
 
 Optional. Pixel can list and change lights, switches and doors on a Home Assistant instance. Set `HOME_ASSISTANT_URL` and `HOME_ASSISTANT_TOKEN` (both or neither) and keep an allow-list in `config/home-assistant/devices.yaml`. Use a **non-admin** Home Assistant user; the token can do anything that user can, so the devices file is the fence.
 
-Command: `/ha [device:]` opens a private panel: the devices you may see, and on a device a button for each action you may take (needs `ha-lights`, `ha-switches`, `ha-doors` or `ha-admin`; doors are for members, and only lock and unlock). `/admin` → Doors → **Switch door control off…** stops every door action at once.
+Command: `/ha [device:]` opens a private panel: the devices you may see, and on a device a button for each action you may take (needs `ha-lights`, `ha-switches`, `ha-doors` or `ha-admin`; switches and doors require membership, and only an individually authorised admin can use `ha-admin`). `/admin` → Doors → **Switch door control off…** stops every door action at once.
 
 First-time setup, the threat model and how to revoke the token: [`docs/home-assistant.md`](docs/home-assistant.md). Day-to-day: the [runbook](docs/runbook.md#home-assistant). Do not commit real URLs, tokens or the space's device names.
 

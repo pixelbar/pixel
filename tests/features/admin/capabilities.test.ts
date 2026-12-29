@@ -79,6 +79,10 @@ function setup(registry = REGISTRY, ops = nodeFileOps) {
 		logger: logger(),
 		reporter,
 		ops,
+		adminCapabilities: registry
+			.all()
+			.filter((c) => !c.dormant)
+			.map((c) => c.name),
 		notify: {
 			notify: async (userId, before, after) => {
 				notified.push({ userId, before, after });
@@ -171,7 +175,7 @@ describe("who may run them", () => {
 		const before = BEFORE();
 		for (const sub of [
 			"grant",
-			"grant-all",
+
 			"revoke",
 			"grant-level",
 			"revoke-level",
@@ -189,11 +193,21 @@ describe("who may run them", () => {
 		expect(read()).toBe(before);
 	});
 
+	it("leaves a revocation in place when a different capability is granted", async () => {
+		const { dispatcher, store } = setup();
+		await run(dispatcher, "grant-level", { level: "member", capability: "workshop" });
+		await run(dispatcher, "revoke", { capability: "workshop" }, human(IDS.member));
+		await run(dispatcher, "grant", { capability: "front-door" }, human(IDS.member));
+		expect(store.view.records.get(IDS.member)).toMatchObject({
+			capabilities: ["front-door"],
+			revoked: ["workshop"],
+		});
+	});
 	it("are actions behind /admin, all admin-only", async () => {
 		const { commands } = setup();
 		const admin = commands.get("admin")?.definition;
 		expect(admin?.subcommands).toBeUndefined();
-		for (const name of ["admin.grant", "admin.revoke", "admin.grant-all", "admin.level-grant"]) {
+		for (const name of ["admin.grant", "admin.revoke", "admin.level-grant"]) {
 			expect(commands.action(name)?.definition.access).toEqual({ minTier: "admin" });
 		}
 	});
@@ -239,11 +253,20 @@ describe("grant", () => {
 		]);
 	});
 
-	it("lets an admin grant themselves a capability, audited like any other", async () => {
-		const { dispatcher, store } = setup();
-		const result = await run(dispatcher, "grant", { capability: "front-door" }, human(IDS.admin));
-		expect(result.reply.embeds?.[0]?.title).toBe("Capability granted");
-		expect(store.view.records.get(IDS.admin)?.capabilities).toEqual(["front-door"]);
+	it("audits and notifies only for changes to inherited admin grants", async () => {
+		const { dispatcher, store, notified } = setup();
+		const change = (op: "grant" | "revoke") =>
+			run(dispatcher, op, { capability: "front-door" }, human(IDS.admin));
+		expect((await change("grant")).reply.text).toContain("already has");
+		expect(events("access.changed")).toHaveLength(0);
+		await change("revoke");
+		expect(store.view.records.get(IDS.admin)?.revoked).toEqual(["front-door"]);
+		await change("grant");
+		expect(store.view.records.get(IDS.admin)).toMatchObject({ capabilities: [], revoked: [] });
+		expect(notified).toEqual([
+			{ userId: IDS.admin, before: ["front-door", "workshop"], after: ["workshop"] },
+			{ userId: IDS.admin, before: ["workshop"], after: ["front-door", "workshop"] },
+		]);
 		expect(store.view.discord.get(IDS.admin)).toBe("admin");
 		expect(events("access.changed")[0]?.obj).toMatchObject({
 			user: `discord:${IDS.admin}`,
@@ -327,73 +350,6 @@ describe("grant", () => {
 	});
 });
 
-describe("grant-all", () => {
-	it("gives a member every capability in one audited change, keeping what they had", async () => {
-		const { dispatcher, store, notified } = setup();
-		const result = await run(
-			dispatcher,
-			"grant-all",
-			{ reason: "trusted" },
-			human(IDS.friend, "Grace"),
-		);
-
-		expect(result.private).toBe(true);
-		expect(result.reply.embeds?.[0]?.title).toBe("Capabilities granted");
-		expect(fieldsOf(result).Capabilities).toBe("front-door: Open the front door");
-		expect(store.view.records.get(IDS.friend)?.capabilities).toEqual(["workshop", "front-door"]);
-		expect(openStore().view.records.get(IDS.friend)?.capabilities).toEqual([
-			"workshop",
-			"front-door",
-		]);
-		expect(events("access.changed")).toHaveLength(1);
-		expect(events("access.changed")[0]?.obj).toMatchObject({
-			kind: "set-capabilities",
-			target: `discord:${IDS.friend}`,
-			reason: "trusted",
-		});
-		expect(notified).toHaveLength(1);
-	});
-
-	it("works for an admin, who otherwise holds nothing", async () => {
-		const { dispatcher, store } = setup();
-		await run(dispatcher, "grant-all", {}, human(IDS.admin));
-		expect(store.view.records.get(IDS.admin)?.capabilities).toEqual(["front-door", "workshop"]);
-		expect(store.view.discord.get(IDS.admin)).toBe("admin");
-	});
-
-	it("says so and writes nothing when they already have everything", async () => {
-		const { dispatcher, notified } = setup();
-		await run(dispatcher, "grant-all", {}, human(IDS.member));
-		const before = BEFORE();
-		notified.length = 0;
-		const result = await run(dispatcher, "grant-all", {}, human(IDS.member));
-		expect(result.reply.text).toContain("already has every capability. Nothing changed.");
-		expect(read()).toBe(before);
-		expect(notified).toEqual([]);
-	});
-
-	it("refuses a guest, a bot and a too-long reason, and changes nothing", async () => {
-		const { dispatcher } = setup();
-		const before = BEFORE();
-		const guest = await run(dispatcher, "grant-all", {}, human(UNLISTED));
-		expect(guest.reply.text).toContain("is a guest");
-		const long = await run(
-			dispatcher,
-			"grant-all",
-			{ reason: "x".repeat(MAX_REASON_LENGTH + 1) },
-			human(IDS.member),
-		);
-		expect(long.reply.text).toContain(`at most ${MAX_REASON_LENGTH}`);
-		expect(read()).toBe(before);
-	});
-
-	it("says so when no capabilities are registered", async () => {
-		const { dispatcher } = setup(new CapabilityRegistry());
-		const result = await run(dispatcher, "grant-all", {}, human(IDS.member));
-		expect(result.reply.text).toBe("No capabilities are registered yet.");
-	});
-});
-
 describe("revoke", () => {
 	it("takes a capability away, persists it, and audits it", async () => {
 		const { dispatcher, store, notified } = setup();
@@ -445,9 +401,9 @@ describe("list", () => {
 	it("lists every capability with how many people hold it, not counting guests", async () => {
 		const { dispatcher } = setup();
 		const result = await run(dispatcher, "list", {});
-		expect(result.reply.embeds?.[0]?.title).toBe("Capabilities");
+		expect(result.reply.embeds?.[0]?.title).toBe("Access & permissions");
 		expect(result.reply.embeds?.[0]?.description).toBe(
-			"**front-door**: Open the front door (0 people)\n**workshop**: Use the workshop (1 person)",
+			"**front-door** · 1 active\nOpen the front door\n**workshop** · 2 active\nUse the workshop",
 		);
 	});
 
@@ -721,16 +677,6 @@ describe("revoking what a level gives", () => {
 		expect(notified).toEqual([{ userId: IDS.member, before: [], after: ["workshop"] }]);
 	});
 
-	it("is lifted by grant-all, which adds own grants only for what the level doesn't give", async () => {
-		const { dispatcher } = setup();
-		await run(dispatcher, "grant-level", { level: "member", capability: "workshop" });
-		await run(dispatcher, "revoke", { capability: "workshop" }, human(IDS.member));
-		await run(dispatcher, "grant-all", {}, human(IDS.member));
-		const record = openStore().view.records.get(IDS.member);
-		expect(record?.capabilities).toEqual(["front-door"]);
-		expect(record?.revoked).toEqual([]);
-	});
-
 	it("says a grant the level already gives changes nothing", async () => {
 		const { dispatcher } = setup();
 		await run(dispatcher, "grant-level", { level: "member", capability: "workshop" });
@@ -750,7 +696,7 @@ describe("revoking what a level gives", () => {
 		expect(person.Capabilities).toBe("None");
 		expect(person.Revoked).toBe("workshop");
 		expect((await run(dispatcher, "list", {})).reply.embeds?.[0]?.description).toContain(
-			"**workshop**: Use the workshop (1 person, and every member; revoked from 1)",
+			"**workshop** · 2 active, granted to every member, revoked from 1",
 		);
 	});
 });
@@ -763,7 +709,7 @@ describe("list with level grants", () => {
 		await run(dispatcher, "grant-level", { level: "member", capability: "workshop" });
 		const result = await run(dispatcher, "list", {});
 		expect(result.reply.embeds?.[0]?.description).toBe(
-			"**front-door**: Open the front door (0 people, and every member)\n**workshop**: Use the workshop (1 person, and every friend and member)",
+			"**front-door** · 2 active, granted to every member\nOpen the front door\n**workshop** · 3 active, granted to every friend and member\nUse the workshop",
 		);
 	});
 
@@ -775,7 +721,7 @@ describe("list with level grants", () => {
 			"workshop: Use the workshop",
 		);
 		expect(fieldsOf(await run(dispatcher, "list", {}, human(IDS.member))).Capabilities).toBe(
-			"workshop: Use the workshop (from the member level)\nfront-door: Open the front door (from the member level)",
+			"workshop: Use the workshop (from the friend level)\nfront-door: Open the front door (from the member level)",
 		);
 	});
 

@@ -1,3 +1,5 @@
+import { type Tier, tierAtLeast } from "./access.ts";
+import { HA_ADMIN } from "./home-access.ts";
 import type { Logger } from "./logger.ts";
 import type { AccessView, MemberRecord, MemberTier, TierGrants } from "./ports/access-store.ts";
 import type { ErrorReporter } from "./ports/error-reporter.ts";
@@ -6,8 +8,7 @@ import type { ErrorReporter } from "./ports/error-reporter.ts";
  * Capabilities are named permissions on top of a tier. An admin grants one to
  * an individual person, or to a whole membership level (`friend` or `member`)
  * in the members file's `tiers:` section, and can revoke one from a person
- * even when their level grants it. Nothing else gives one: not the
- * effective tier, a Discord role or being an admin. A command that needs one
+ * even when their level or admin status grants it. A command that needs one
  * declares `access: { minTier, capability }`, and the dispatcher requires both.
  *
  * Every capability that exists is declared in code (`features/capabilities.ts`),
@@ -20,7 +21,15 @@ export const CAPABILITY_NAME = /^[a-z][a-z0-9-]{0,31}$/;
 /** Discord shows at most 25 choices for an option, and admins pick from them. */
 export const MAX_REGISTERED_CAPABILITIES = 25;
 
+/** Used by grant menus and access summaries. The dispatcher still checks each action. */
+export function eligible(capability: CapabilityDefinition | undefined, tier: Tier): boolean {
+	return !!capability && !capability.dormant && tierAtLeast(tier, capability.minTier ?? "friend");
+}
+
 export type CapabilityDefinition = {
+	minTier?: Exclude<Tier, "guest">;
+	/** Retain stored grants while the feature is offline. */
+	dormant?: boolean;
 	name: string;
 	/** 1–100 characters. Shown to admins when granting. */
 	description: string;
@@ -68,24 +77,42 @@ export class CapabilityRegistry {
 	}
 }
 
-/**
- * What a membership level gets from tier grants: its own level's and every
- * lower level's (a friend grant reaches members too). A guest gets none.
- */
-export function tierGrantsFor(grants: TierGrants, level: MemberTier): string[] {
-	if (level === "guest") return [];
-	const reached = level === "member" ? [...grants.friend, ...grants.member] : grants.friend;
-	return [...new Set(reached)];
+export type AccountGrants = TierGrants & { automatic?: readonly string[] };
+
+/** Only the exact admin ID inherits, even when other IDs share its member record. */
+export function accountGrants(
+	view: AccessView,
+	id: string,
+	tiers = view.tierCapabilities,
+): AccountGrants {
+	return view.discord.get(id) === "admin" ? { ...tiers, automatic: view.adminCapabilities } : tiers;
 }
 
 /**
- * What a person holds: their own grants plus their level's, minus what was
+ * Friend grants reach members too. An admin ID inherits the active registry
+ * independently of the membership level on its record.
+ */
+export function tierGrantsFor(grants: AccountGrants, level: MemberTier): string[] {
+	const reached =
+		level === "guest"
+			? []
+			: level === "member"
+				? [...grants.friend, ...grants.member]
+				: grants.friend;
+	// Legacy tier-wide HA admin grants are inert. Only admin IDs inherit it.
+	return [
+		...new Set([...reached.filter((name) => name !== HA_ADMIN), ...(grants.automatic ?? [])]),
+	];
+}
+
+/**
+ * What a person holds: their own grants plus inherited grants, minus what was
  * revoked from them. A revocation wins over every grant. Whether a guest's
  * count is the dispatcher's call (they never do).
  */
 export function heldCapabilities(
 	record: Pick<MemberRecord, "tier" | "capabilities" | "revoked">,
-	grants: TierGrants,
+	grants: AccountGrants,
 ): string[] {
 	const revoked = new Set(record.revoked);
 	return [...new Set([...record.capabilities, ...tierGrantsFor(grants, record.tier)])].filter(
@@ -95,12 +122,12 @@ export function heldCapabilities(
 
 /**
  * The lists after giving someone `names`: any revocation of them is lifted, and
- * an own grant is added only for those their level doesn't already give.
+ * an own grant is added only for those they don't already inherit.
  */
 export function withGrantedCapabilities(
 	record: Pick<MemberRecord, "tier" | "capabilities" | "revoked">,
 	names: readonly string[],
-	grants: TierGrants,
+	grants: AccountGrants,
 ): { capabilities: string[]; revoked: string[] } {
 	const own = record.capabilities;
 	const fromLevel = tierGrantsFor(grants, record.tier);
@@ -115,12 +142,12 @@ export function withGrantedCapabilities(
 
 /**
  * The lists after taking `names` away: their own grant is removed, and when
- * their level still gives a name it is recorded as a revocation.
+ * they still inherit a name it is recorded as a revocation.
  */
 export function withRevokedCapabilities(
 	record: Pick<MemberRecord, "tier" | "capabilities" | "revoked">,
 	names: readonly string[],
-	grants: TierGrants,
+	grants: AccountGrants,
 ): { capabilities: string[]; revoked: string[] } {
 	const fromLevel = new Set(tierGrantsFor(grants, record.tier));
 	return {

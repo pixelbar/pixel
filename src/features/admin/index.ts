@@ -164,7 +164,6 @@ export function createAdminFeature(deps: AdminDeps): Feature {
 			sync: sync as SubcommandDefinition,
 			capabilities: {
 				grant: need(capabilities, "grant"),
-				"grant-all": need(capabilities, "grant-all"),
 				revoke: need(capabilities, "revoke"),
 				"grant-level": need(capabilities, "grant-level"),
 				"revoke-level": need(capabilities, "revoke-level"),

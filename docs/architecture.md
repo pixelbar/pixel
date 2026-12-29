@@ -66,7 +66,7 @@ Pixel follows a **ports-and-adapters** design. Adapters translate between a plat
 // core/access.ts
 type Tier = "guest" | "friend" | "member" | "admin";
 type ChatContext = "dm" | "group";
-type Access = { minTier: Tier; contexts?: ChatContext[] };   // minTier is required
+type Access = { minTier: Tier; contexts?: ChatContext[]; capability?: string; restriction?: RestrictedFeature };   // minTier is required
 
 type PlatformActor = {
   platform: Platform;            // "discord" for now
@@ -76,7 +76,7 @@ type PlatformActor = {
   chat: ChatContext;
 };
 
-type Principal = PlatformActor & { tier: Tier };
+type Principal = PlatformActor & { tier: Tier; capabilities: readonly string[]; restrictions?: readonly Restriction[] };
 
 // core/command.ts
 type CommandDefinition = {
@@ -155,7 +155,7 @@ type Feature = {
 
 - **Registry** collects features. It refuses to register a command or an action without `access.minTier` and refuses duplicate names.
 - **Feature restrictions** live on the person in `members.yaml`. The dispatcher checks them on every interaction, including guest actions. See [the decision flow](identity-and-access.md#feature-restrictions).
-- **IdentityService** asks each `TierSource` for a tier and keeps the highest. Phase 1 has only the config source.
+- **IdentityService** asks each `TierSource` for a tier and keeps the highest. Phase 1 has only the config source. The access store combines personal and tier grants with every active registry entry for exact admin IDs, then removes revocations. Inherited grants never get written to disk.
 - **Dispatcher** handles each command in order:
   1. rate-limit, which is cheap and protects the tier sources
   2. resolve identity
@@ -302,8 +302,8 @@ The [spaceapi.io directory](https://api.spaceapi.io/openapi.json) was considered
 | --------- | ---------------------------- | ------ | ----- | --------------------------------------------------- |
 | `help`    | `/help`                      | guest  | ✅    | Lists only the commands the caller can use, and links the [privacy notice](privacy.md) |
 | `ping`    | `/ping`                      | guest  | ✅    | Version                                             |
-| `whoami`  | `/whoami`                    | guest  | ✅    | Private reply: your ID and tier                     |
-| `admin`   | `/admin` | admin | ✅ | Private. A panel ([ADR 0023](adr/0023-components-and-actions.md), [the components guide](discord-components.md)): Pixel's status (version, where, uptime, access-list counts with no IDs, Discord roles, Home Assistant, OpenR, doors), **Reload the access lists**, and a menu of sections: People (look someone up by ID, change their level, grant and revoke capabilities with a reason, sync their roles; revoking a capability their level gives records it in their entry's `revoked:` list, for them alone, until granting it lifts it, [ADR 0024](adr/0024-capability-revocation.md)), Capabilities (holder counts, and what the friend and member levels get), Discord roles (sync everyone), Announcements, Doors (the emergency switch, which asks first), OpenR (log in, the emailed code, log out) and Parking. Every change is an `admin.*` or `parking-admin.*` action with the admin floor, and runs the operation the old subcommand ran (`features/admin/panel.ts`). |
+| `whoami`  | `/whoami`                    | guest  | ✅    | Private reply with ID, tier, commands, active grants and restrictions                     |
+| `admin`   | `/admin` | admin | ✅ | Private. A panel ([ADR 0023](adr/0023-components-and-actions.md), [the components guide](discord-components.md)): Pixel's status (version, where, uptime, access-list counts with no IDs, Discord roles, Home Assistant, OpenR, doors), **Reload the access lists**, and a menu of sections: People (look someone up by ID, change their level, grant and revoke capabilities with a reason, sync their roles; revoking a capability their level gives records it in their entry's `revoked:` list, for them alone, until granting it lifts it, [ADR 0024](adr/0024-capability-revocation.md)), Access & permissions (active counts, and what the friend and member levels get), Discord roles (sync everyone), Announcements, Doors (the emergency switch, which asks first), OpenR (log in, the emailed code, log out) and Parking. Every change is an `admin.*` or `parking-admin.*` action with the admin floor, and runs the operation the old subcommand ran (`features/admin/panel.ts`). |
 | `status`  | `/status`                    | guest  | ✅    | Public. A "Checking…" box, then a live answer: open (green) or closed (red), and how long (if Pixel saw the change) |
 | `status`  | background: announce changes | n/a    | ✅    | Posts to the live and/or timeline channels (see below) |
 | `events`  | `/events`                    | guest  | ✅    | Public. What's on now, then the next events (5 at most), with when, how soon, where and how often it repeats |
@@ -311,8 +311,8 @@ The [spaceapi.io directory](https://api.spaceapi.io/openapi.json) was considered
 | `home`    | `/ha [device:]`              | friend | ✅    | Private. A panel ([the components guide](discord-components.md)): the devices you may see (by each device's tier floor), grouped by kind with their live state, and a menu to pick one; a device shows its live state, when it last changed, a few details for its kind, and a button for each action you may take (`ha.list`, `ha.device`, `ha.act`). `device:` autocompletes with only what you may see and goes straight to it. Doors are member-only and only lock and unlock. See "Changing devices" |
 | `openr`   | `/openr open door:`          | member + `openr` | ✅ | Private. Opens one of the doors in `OPENR_DOORS` through OpenR (never the parking gate). `door` autocompletes with them, and the name is checked again. Refused while `/admin` → Doors is off. See "OpenR" |
 | `parking` | `/park [for:]` | member + `parking` | ✅ | Private. A panel: how long (a spot free for the whole time, then the gate, then where to park), who's where, in Free, Taken and Closed groups (names escaped), and for someone parked: open the gate, leave, stay longer (never past the spot's close or the reset) and a spot someone else is in. Its actions (`park.*`) have the same access. `for:` books straight away. See "Parking" |
-| `schedules` | `/schedule` | member + `schedule-posts` | ✅ | Private. Lists posts whose destinations the caller can see. Its buttons, menus and forms make, show, edit, pause, resume and delete them (only the creator changes one). Its actions (`schedule.*`) have the same access, except `schedule.attend`, the attendance poll buttons, which anyone (`guest`) may use. See "Scheduled posts" |
-| `spacestate` | `/spacestate set state:`  | member + `spacestate` | ✅ | Private. `state` is `open` or `close`. Tells the space state API that Pixelbar is open or closed (`close` is sent as `closed`). Says so when it isn't set up, and that nothing changed when the API doesn't answer `SUCCESS`. See "Setting the space state" |
+| `schedules` | `/schedule` | friend + `schedule-posts` | ✅ | Private. Lists posts whose destinations the caller can see. Its buttons, menus and forms make, show, edit, pause, resume and delete them (only the creator changes one). Its actions (`schedule.*`) have the same access, except `schedule.attend`, the attendance poll buttons, which anyone (`guest`) may use. See "Scheduled posts" |
+| `spacestate` | `/spacestate set state:`  | member + `spacestate` | Disabled | Private. `state` is `open` or `close`. Tells the space state API that Pixelbar is open or closed (`close` is sent as `closed`). Says so when it isn't set up, and that nothing changed when the API doesn't answer `SUCCESS`. See "Setting the space state" |
 | `feedback`| `/feedback message:`         | guest  | ✅    | Private. Sends a message (3–1000 characters) to Sentry as user feedback, with the sender's Discord name and ID. The reply shows the message back as a code span. At most a few per person, then one every ten minutes. Says so if Sentry isn't set up |
 | `food` | `/food` | friend | ✅ | Private. Panel for snacks to stock (`data/food-wishlist.yaml`, safe to delete) and out-of-stock reports. Distinct from places to eat. |
 | `im-hungry` | `/im-hungry` | guest | ✅ | Private. Panel of places to eat near the space (`data/im-hungry.yaml`, safe to delete): suggest with a note, add a link from friend up, one vote per person per place, sorted by votes then name. Near-duplicates offer voting first. Admins can remove or empty. Distinct from `/food`. |
@@ -329,6 +329,8 @@ The list and a device's panel only read. `/ha` has a floor of `friend` (the lowe
 - **Logging:** a refused status is logged with the real reason (`unknown-device` or `tier`) and the device name when it exists, never what was typed. Looking at a door is logged with who and which.
 
 ### Changing devices: the buttons
+
+Friends can control eligible lights. Switches and doors require membership. All need the matching grant. Admins inherit `ha-admin`. Revoking a kind blocks that kind even with `ha-admin`.
 
 A device's buttons in `/ha` are the one place Pixel changes something in the real world, so they're strict and honest. Each button is one of the kind's actions (`on`, `off`, `toggle` for lights and switches; `lock`, `unlock` for doors), and the kind's catalogue decides the service call: `on` on a light is `light.turn_on` on that entity, and nothing outside the catalogue can be sent. People can't pass a service name or any data. Pixel never offers or runs unlatch (`open` / `lock.open`).
 
@@ -350,6 +352,8 @@ A device's buttons in `/ha` are the one place Pixel changes something in the rea
 
 ### Setting the space state
 
+**Currently disabled.** The implementation below is dormant until the API works again.
+
 `/spacestate set state:open|close` tells the space's state API that Pixelbar is open or closed. It is a command for members who hold the `spacestate` capability: both the tier and the capability must hold, only the dispatcher checks them, and an admin without the capability is refused.
 
 - **The call.** `services/space-state-api.ts` sends `POST SPACESTATE_API_URL?user=…&token=…&state=open|closed` and treats the answer `SUCCESS` as done. Anything else (another body, an HTTP error, a timeout, a body that is too large) is a failure. The option is `close`, but the API wants `closed`, so the feature maps it. The handler checks the value again whatever the platform let through.
@@ -362,7 +366,7 @@ A device's buttons in `/ha` are the one place Pixel changes something in the rea
 
 `/schedule` posts messages, polls and attendance polls in a channel at set times, once or on a repeat. Discord has no scheduled messages for bots, so Pixel keeps the schedules and posts them itself.
 
-- **Who:** members (and admins) holding the `schedule-posts` capability, granted with `/admin` → People → **Grant capabilities…**. A schedule only keeps posting while whoever made it still has that access: when it's due, Pixel checks again and pauses it otherwise.
+- **Who:** friends and above holding the `schedule-posts` capability, granted with `/admin` → People → **Grant capabilities…**. A schedule only keeps posting while whoever made it still has that access: when it's due, Pixel checks again and pauses it otherwise.
 - **Where:** a text or announcement channel picked on the form. People can only schedule into channels where **they** can post, native polls only where they can create polls, and pings only where they can ping everyone (from the permissions Discord reports for the person in that channel). Pixel also checks its own permissions there before saving, and again when posting.
 - **What:** a plain **message** (up to 2000 characters of markdown; pings are off unless they're turned on in the draft), or a native **Discord poll** (a question, 2–10 answers of up to 55 characters, open for 1 hour to 2 weeks, single or multiple choice). Discord counts the votes, shows them live and announces the result when it closes, so Pixel stores nothing about votes on those. Or an **attendance poll** (below), which Pixel counts itself. User-set text can include tokens (`{{date}}`, `{{date+2}}`, and the rest of the date family); they are stored as written and filled from the scheduled occurrence when the post goes out. A schedule's panel and the draft show the same fill as of the next occurrence (message text; poll question and answers). Discord's length limits apply to the filled text, so create and edit refuse a post that its tokens would push over a limit at any of its next 12 occurrences; if one still overflows when it goes out (say a token that grew), Pixel cuts it to the limit and logs `schedule.clipped` (never the text) instead of failing at every occurrence. See Interpolator above.
 - **One command, then a panel.** `/schedule` has no subcommands or options. It opens a private panel, and everything else is buttons, select menus and forms on it ([ADR 0023](adr/0023-components-and-actions.md), [the components guide](discord-components.md)). Each one runs one of the feature's actions (`schedule.open`, `schedule.save`, `schedule.pause`, …), which have the same access as the command and go through `Dispatcher.act`.
@@ -442,8 +446,6 @@ When the space opens or closes, the `status` feature announces it through the an
 - **If SpaceAPI is unreachable while confirming,** Pixel keeps trying each interval for up to about 5 minutes, then gives up rather than guessing.
 - **At most once.** A change is never announced twice, even if every publisher failed.
 - **At startup, stale posts are corrected, not re-announced.** Each publisher gets the current state (`Publisher.reconcile`) once SpaceAPI answers. The live style uses it to turn a leftover "open" post into "closed" (without a closing time, since Pixel didn't see it) when the space closed while Pixel was down. It never posts anything new. Mastodon does not post on reconcile.
-
-`/schedule` is member-only and also needs the `schedule-posts` capability. Home Assistant already uses the same pattern (doors in `/ha` are member-only plus a capability).
 
 ## Observability
 

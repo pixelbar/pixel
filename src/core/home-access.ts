@@ -1,6 +1,6 @@
 import { checkAccess, type Principal, type Tier } from "./access.ts";
 import type { CapabilityDefinition } from "./capabilities.ts";
-import type { HomeKind } from "./home-kinds/kind.ts";
+import type { HomeKind, KindCapability } from "./home-kinds/kind.ts";
 
 /**
  * Who may do what to a Home Assistant device: one rule, used by every `/ha`
@@ -8,13 +8,11 @@ import type { HomeKind } from "./home-kinds/kind.ts";
  *
  * - **Reading** a device needs only its tier floor (`minTier`, member unless the
  *   devices file says otherwise).
- * - **Acting** on it needs the tier floor **and** either `ha-admin` (any device) or
- *   the capability of the device's kind (`ha-lights` for lights and so on), **and**
- *   the action must be one the devices file allows for that device.
+ * - **Acting** also needs the kind’s control floor and grant, or an admin with
+ *   an inherited `ha-admin` grant. The device must allow the action either way.
  *
- * A capability comes only from a grant, to the person or to their membership level:
- * never from being a Pixel admin or a Discord role. A guest never passes. This builds on `checkAccess`, so the tier and
- * capability semantics are the same as for any command.
+ * Admin IDs inherit all active capabilities. A kind-specific revocation still wins.
+ * Guests never pass the device floor.
  */
 
 /** Lets someone control any device on the allow-list, whatever its kind. */
@@ -22,6 +20,7 @@ export const HA_ADMIN = "ha-admin";
 
 export const HA_ADMIN_CAPABILITY: CapabilityDefinition = {
 	name: HA_ADMIN,
+	minTier: "admin",
 	description: "Control any device on the Home Assistant list, whatever its kind",
 };
 
@@ -45,7 +44,7 @@ export function homeCapabilities(kinds: ReadonlyMap<string, HomeKind>): Capabili
 export type AccessibleDevice = {
 	/** The lowest tier that may use it. Never guest. */
 	minTier: Exclude<Tier, "guest">;
-	kind: { capability?: { name: string } | undefined };
+	kind: { capability?: Pick<KindCapability, "name" | "minTier"> | undefined };
 	/** The actions the devices file allows on it. */
 	actions: readonly { name: string }[];
 };
@@ -75,10 +74,13 @@ export function canActOnDevice(
 	if (!checkAccess({ minTier: device.minTier }, principal).allowed) {
 		return { allowed: false, reason: "tier" };
 	}
-	const granted = [HA_ADMIN, ...(device.kind.capability ? [device.kind.capability.name] : [])];
-	const holds = granted.some(
-		(capability) => checkAccess({ minTier: device.minTier, capability }, principal).allowed,
-	);
+	const kind = device.kind.capability;
+	if (kind && principal.revoked?.includes(kind.name))
+		return { allowed: false, reason: "capability" };
+	const holds =
+		checkAccess({ minTier: "admin", capability: HA_ADMIN }, principal).allowed ||
+		(kind &&
+			checkAccess({ minTier: kind.minTier ?? "friend", capability: kind.name }, principal).allowed);
 	if (!holds) return { allowed: false, reason: "capability" };
 	if (!device.actions.some((allowed) => allowed.name === action)) {
 		return { allowed: false, reason: "action" };

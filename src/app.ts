@@ -30,7 +30,7 @@ import { CommandRegistry } from "./core/registry.ts";
 import { MIRRORED_TIERS, RoleMirror } from "./core/role-mirror.ts";
 import { CAPABILITIES } from "./features/capabilities.ts";
 import { buildFeatures } from "./features/index.ts";
-import { SCHEDULE_CAPABILITY } from "./features/schedules/index.ts";
+import { SCHEDULE_ACCESS } from "./features/schedules/index.ts";
 import { packageVersion } from "./observability/build-info.ts";
 import { ConfigTierSource, StoreCapabilitySource } from "./services/access-config.ts";
 import { FileAccessStore } from "./services/access-store.ts";
@@ -122,6 +122,10 @@ export function buildCore(
 	// Missing or invalid files throw here, so Pixel never starts with "everyone is a guest".
 	const access = FileAccessStore.open({
 		paths: config.access,
+		adminCapabilities: capabilities
+			.all()
+			.filter((c) => !c.dormant)
+			.map((c) => c.name),
 		logger,
 		reporter,
 		notify: capabilityNotify,
@@ -268,8 +272,7 @@ export function buildCore(
 		const { platform, userId } = splitRef(ref);
 		if (platform !== "discord") return false;
 		const principal = await identity.resolve({ platform, userId, displayName: "", chat: "group" });
-		return checkAccess({ minTier: "member", capability: SCHEDULE_CAPABILITY.name }, principal)
-			.allowed;
+		return checkAccess(SCHEDULE_ACCESS, principal).allowed;
 	};
 
 	// Invalid content stops startup, like the access lists. CI loads the real content too.

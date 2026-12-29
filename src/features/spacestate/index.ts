@@ -44,8 +44,8 @@ export type SpaceStateFeatureDeps = {
 
 /**
  * `/spacestate set state:open|close`: tells the space's state API that Pixelbar is
- * open or closed. Members holding the `spacestate` capability only; a tier, a role
- * or being an admin never grants it.
+ * open or closed. Requires membership and the `spacestate` capability. The
+ * command and capability are currently disabled.
  *
  * It only asks the API to change the state. `/status` and the open/closed
  * announcements still read the state back from SpaceAPI, so they follow once the

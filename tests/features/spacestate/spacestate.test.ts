@@ -69,8 +69,12 @@ function setup(options: { api?: SpaceStateApi | null } = {}) {
 }
 
 describe("/spacestate set", () => {
-	it("is a capability that admins can grant", () => {
-		expect(new CapabilityRegistry(CAPABILITIES).get("spacestate")).toEqual(SPACESTATE_CAPABILITY);
+	it("keeps the dormant capability registered for existing access files", () => {
+		expect(new CapabilityRegistry(CAPABILITIES).get("spacestate")).toEqual({
+			...SPACESTATE_CAPABILITY,
+			minTier: "member",
+			dormant: true,
+		});
 	});
 
 	it("requires the member tier and the spacestate capability, at every level", () => {

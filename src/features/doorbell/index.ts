@@ -38,7 +38,10 @@ export const DOORBELL_CAPABILITY: CapabilityDefinition = {
 	description: "Answer the doorbell from Discord",
 };
 
-export const DOORBELL_ACCESS: Access = { minTier: "friend", capability: DOORBELL_CAPABILITY.name };
+export const DOORBELL_ACCESS = {
+	minTier: "friend",
+	capability: DOORBELL_CAPABILITY.name,
+} as const satisfies Access;
 
 /** pixel-phone's names for who accepted (`via`). */
 const VIA_BUTTON = "home-assistant";

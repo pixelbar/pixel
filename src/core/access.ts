@@ -27,8 +27,8 @@ export type Access = {
 	contexts?: readonly ChatContext[];
 	/**
 	 * A named permission the person must also hold, on top of `minTier`. An
-	 * admin grants it to the person or to their membership level; it never comes
-	 * from being an admin or from a Discord role. Guests never pass, whatever they
+	 * admin grants it to the person or to their membership level. Admin IDs
+	 * inherit active capabilities. Guests never pass, whatever they
 	 * hold. See `core/capabilities.ts`.
 	 */
 	capability?: string;
@@ -50,6 +50,8 @@ export type PlatformActor = {
 export type Principal = PlatformActor & {
 	tier: Tier;
 	restrictions?: readonly Restriction[];
+	/** Explicit denials also apply to broader permissions such as ha-admin. */
+	revoked?: readonly string[];
 	/** Granted capabilities. Always empty for a guest. */
 	capabilities: readonly string[];
 };

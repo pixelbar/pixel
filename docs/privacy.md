@@ -22,7 +22,7 @@ Pixel stores as little as it can. It has no database. It identifies people only 
 | Errors, with the same identity fields when they happened during a command | Debugging |
 | A `/feedback` message, with your Discord name, handle and ID | So maintainers can follow up. The message goes to Sentry user feedback |
 
-`/whoami` shows you the Discord ID and access level Pixel has for you.
+`/whoami` privately shows your Discord ID, level, commands, active capabilities and any restrictions.
 
 ### Who can preview a scheduled post
 

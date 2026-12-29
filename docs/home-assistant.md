@@ -112,6 +112,7 @@ Rules that bite:
 - `name` is what people type: lowercase words joined by `-`, up to 32 characters.
 - `entity` must match the kind's domain (`light.*`, `switch.*`, `lock.*`, `sensor.*` / `binary_sensor.*`).
 - Omit `actions` (or use `[]`) for read-only.
+- A friend may read a switch set to `friend`. Switching it still needs membership and a grant.
 - Doors are member-only. `minTier: friend` on a door is refused. Doors only accept `lock` and `unlock` (not `open`).
 - At most 200 devices.
 
@@ -123,7 +124,7 @@ just validate-config
 
 `/admin` → **Reload the access lists** (or restart). The reply says how many devices are allowed and names any entity Home Assistant does not know (a typo). `/ha` shows the ones your tier may see.
 
-Grant capabilities before anyone can change something: `/admin` → People → **Grant capabilities…** (or `ha-switches`, `ha-doors`, `ha-admin`), or to everyone at a level with `/admin` → Capabilities → **What friends get** / **What members get**. Being a Pixel admin gives none.
+Use `/admin` → **People** → **Grant capabilities…**. Friends can receive `ha-lights`. Members can also receive `ha-switches` and `ha-doors`. Pixel admins inherit all three and `ha-admin`. A personal revocation of a kind blocks that kind even with `ha-admin`. Use **Access & permissions** to review level grants.
 
 ### 7. Try an action on the test instance
 
@@ -140,7 +141,7 @@ As someone who holds the capability, run `/ha device: workshop-light` and press 
 | Stop **everything** Pixel can do in Home Assistant, at once | In HA, as the Pixel user: **Profile → Security → Long-lived access tokens → delete**. The next call is refused. Does not depend on Pixel being healthy. |
 | Stop **one device** | Remove its `actions` (or the whole entry) from `devices.yaml` and `/admin` → **Reload the access lists**. |
 | Stop **all doors** | `/admin` → Doors → **Switch door control off…** → **Switch it off**. Check the physical doors and gate for requests already sent. |
-| Stop **one person** | Ban or time them out in Discord, `/admin` → People → **Change level…** to guest, revoke their capabilities. See the [runbook](runbook.md#moderation). |
+| Stop **one person** | Block them in Discord. For a Pixel admin, remove their ID from `admins.yaml` and reload first. Then change their level to guest and revoke grants. See the [runbook](runbook.md#moderation). |
 | Replace a leaked token | Delete the old token in HA first, create a new one as the same non-admin user, put it in the secret store, restart Pixel (or `/admin` → **Reload the access lists** after a refused token). |
 
 ## Threat model
@@ -153,7 +154,7 @@ Each row is a threat and what Pixel actually does about it. Identification of Di
 | **Leaked token that belongs to an admin** | The above, plus users, integrations and system settings. | Don't. Pixel warns in `/admin`, the logs and Sentry if `auth/current_user` says `is_admin`. Redo the token as a non-admin. |
 | **Compromised Discord account** of someone with `ha-doors` or `ha-admin` | Unlock (and lock) every door in `devices.yaml`, from Discord, identified as that person. A stolen session of someone with only `ha-lights` can only run listed light actions. | Doors are member-only; the capability comes only from an admin's grant (to a person, or to a level, which reaches every member); every door action is logged (`home.action`) with ID, name, handle, device, before/after and outcome; `/admin` → Doors → **Switch door control off…** without a deploy; revoke the HA token to stop the integration; Discord ban / timeout plus demote to guest. There is **no** confirmation button, public notice, per-person rate limit or "only while the space is open" check yet. |
 | **Compromised Discord account** of someone without HA capabilities | They can still run every command their tier allows (`/ha` on devices at or below their floor). They cannot change a device. | Same as any other takeover: Discord moderation, then `/admin` → People → **Change level…** / revoke. `/ha` refusals say `HOME_DENIED` and do not confirm that a device exists. |
-| **Someone who can edit `devices.yaml` or `members.yaml`** | Widen the allow-list (add a door, add `unlock`) or grant `ha-doors` / `ha-admin`. | Files live on a protected volume (Azure Files + snapshots) or a laptop you control. `admins.yaml` is not writable from Discord. Capability grants are audited and the person is DMed. |
+| **Someone who can edit `devices.yaml` or `members.yaml`** | Widen the allow-list (add a door, add `unlock`) or grant `ha-doors` to members. | Files live on a protected volume (Azure Files + snapshots) or a laptop you control. `admins.yaml` is not writable from Discord. Capability grants are audited and the person is DMed. |
 | **Compromised Home Assistant admin account, or a wide-open remote-access route** (Nabu Casa, exposed port, leaked sidecar) | Full control of the building, bypassing Pixel. | Pixel cannot fix a broken HA. Use a strong unique password and MFA on HA admins; do not expose HA to the internet except via Nabu Casa or Tailscale; keep the Pixel user non-admin so a *Pixel* leak is not an *HA admin* leak. Rotate HA passwords and the Pixel token. |
 | **Home Assistant down or slow** | `/ha` says it cannot reach HA. Discord, SpaceAPI and the rest keep working. | Connect in the background, reconnect forever, fail at once, no queue, no retry, time limit on every call. HA is not on `/healthz`. If HA can't be reached at startup, Pixel says so once (`home.connect_failed`, Sentry) and keeps trying, waiting up to a minute between attempts. After a refused token the connection stays off until `/admin` → **Reload the access lists**. A hung call cannot hold a command forever. |
 | **Typo or hostile text from Home Assistant** (friendly names, states, attributes) | Could try to inject mentions or formatting into Discord. | Device names come from `devices.yaml`, not HA. States and attributes are shown as code spans, control characters stripped, length limited. HA's own error text is never shown. |

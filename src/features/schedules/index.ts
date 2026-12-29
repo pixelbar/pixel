@@ -75,14 +75,17 @@ import { type Draft, Drafts, REPEATS, type Repeat } from "./drafts.ts";
 import { checkFilledLength } from "./limits.ts";
 import { runDue } from "./runner.ts";
 
-/** Lets someone schedule messages and polls. Granted with `/admin` → Capabilities. */
+/** Lets someone schedule messages and polls. Granted with `/admin` → Access & permissions. */
 export const SCHEDULE_CAPABILITY = {
 	name: "schedule-posts",
 	description: "Schedule messages and polls in channels they can post in",
 };
 
-/** Members (and admins) holding the capability. The command and every action share it. */
-const ACCESS: Access = { minTier: "member", capability: SCHEDULE_CAPABILITY.name };
+/** Same rule for the panel, every editing action and the send-time check. */
+export const SCHEDULE_ACCESS = {
+	minTier: "friend",
+	capability: SCHEDULE_CAPABILITY.name,
+} as const satisfies Access;
 
 /** How long a poll can stay open, as offered. Read by `core/duration.ts`. */
 const DURATIONS = ["1 hour", "4 hours", "8 hours", "1 day", "3 days", "1 week", "2 weeks"] as const;
@@ -1332,7 +1335,12 @@ export function createSchedulesFeature(deps: SchedulesDeps): Feature {
 		name: string,
 		options: readonly CommandOption[],
 		handler: (ctx: ActionContext) => Promise<ActionResult> | ActionResult,
-	): ActionDefinition => ({ name, access: ACCESS, options, handler: async (ctx) => handler(ctx) });
+	): ActionDefinition => ({
+		name,
+		access: SCHEDULE_ACCESS,
+		options,
+		handler: async (ctx) => handler(ctx),
+	});
 	/** An action on one of the caller's drafts; an expired one goes back to the list. */
 	const onDraft = (
 		name: string,
@@ -1785,7 +1793,7 @@ export function createSchedulesFeature(deps: SchedulesDeps): Feature {
 			{
 				name: "schedule",
 				description: "Schedule messages and polls, and manage them",
-				access: ACCESS,
+				access: SCHEDULE_ACCESS,
 				private: true,
 				handler: async (ctx) => home(await withVisibility(ctx)),
 			},

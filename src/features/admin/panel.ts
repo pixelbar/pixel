@@ -1,7 +1,12 @@
 import { TIER_LABELS, type Tier } from "../../core/access.ts";
 import { SPACE_ANNOUNCE_STYLES } from "../../core/announcement.ts";
 import type { AnnouncementRoutes } from "../../core/announcement-routes.ts";
-import { type CapabilityRegistry, heldCapabilities } from "../../core/capabilities.ts";
+import {
+	accountGrants,
+	type CapabilityRegistry,
+	eligible,
+	heldCapabilities,
+} from "../../core/capabilities.ts";
 import type {
 	Args,
 	CommandContext,
@@ -68,8 +73,6 @@ export const ADMIN_ACTIONS = {
 	grant: "admin.grant",
 	revokeAsk: "admin.revoke-ask",
 	revoke: "admin.revoke",
-	grantAllForm: "admin.grant-all-form",
-	grantAll: "admin.grant-all",
 	syncPerson: "admin.sync-person",
 	syncAll: "admin.sync-all",
 	levelCapabilities: "admin.level-capabilities",
@@ -103,7 +106,7 @@ export const SECTIONS = [
 	{ value: "people", label: "People", description: "Levels, capabilities and roles of one person" },
 	{
 		value: "capabilities",
-		label: "Capabilities",
+		label: "Access & permissions",
 		description: "Who holds what, and what a level gets",
 	},
 	{ value: "roles", label: "Discord roles", description: "Syncing Pixel's levels to Discord" },
@@ -125,7 +128,7 @@ export type AdminOperations = {
 	level: { set: SubcommandDefinition; get: SubcommandDefinition };
 	sync: SubcommandDefinition;
 	capabilities: Record<
-		"grant" | "grant-all" | "revoke" | "grant-level" | "revoke-level" | "list",
+		"grant" | "revoke" | "grant-level" | "revoke-level" | "list",
 		SubcommandDefinition
 	>;
 	announcements: Record<
@@ -226,7 +229,7 @@ export function createAdminPanel(deps: AdminPanelDeps): {
 		// What they actually hold, their level's grants included and revocations taken off, so
 		// the revoke menu offers a level grant (revoked for them alone) and the grant menu lifts one.
 		const record = view.records.get(user.id);
-		const held = record ? heldCapabilities(record, view.tierCapabilities) : [];
+		const held = record ? heldCapabilities(record, accountGrants(view, user.id)) : [];
 		const rows: ControlRow[] = [];
 		if (!user.isBot) {
 			const who = personArgs(user);
@@ -234,17 +237,14 @@ export function createAdminPanel(deps: AdminPanelDeps): {
 				...(tier === "admin"
 					? []
 					: [button("Change level…", ADMIN_ACTIONS.levelForm, who, "primary")]),
-				...(tier === "guest"
-					? []
-					: [button("Grant every capability…", ADMIN_ACTIONS.grantAllForm, who)]),
 				button("Sync their Discord roles", ADMIN_ACTIONS.syncPerson, who),
 				button("Capabilities in detail", ADMIN_ACTIONS.personCapabilities, who),
 				button("Restrictions…", ADMIN_ACTIONS.restrictionForm, who),
 			]);
 			const all = deps.capabilities.all();
-			const toGrant = all.filter((c) => !held.includes(c.name));
+			const toGrant = all.filter((c) => eligible(c, tier) && !held.includes(c.name));
 			const toRevoke = held.filter((name) => deps.capabilities.has(name));
-			if (tier !== "guest" && toGrant.length > 0) {
+			if (toGrant.length > 0) {
 				rows.push([capabilitySelect("Grant capabilities…", ADMIN_ACTIONS.grantAsk, who, toGrant)]);
 			}
 			if (toRevoke.length > 0) {
@@ -527,9 +527,16 @@ export function createAdminPanel(deps: AdminPanelDeps): {
 		const view = deps.access.view;
 		const granted = view.tierCapabilities[level];
 		const all = deps.capabilities.all();
+		const displayed = (names: readonly string[], tier: GrantTier) =>
+			names
+				.map((name) => {
+					const def = all.find((c) => c.name === name);
+					return `**${escapeMarkdown(name)}**${eligible(def, tier) ? "" : " (inactive at this level)"}`;
+				})
+				.join(", ");
 		const reach = level === "friend" ? "every friend and member" : "every member";
 		const rows: ControlRow[] = [];
-		const toGrant = all.filter((c) => !granted.includes(c.name));
+		const toGrant = all.filter((c) => eligible(c, level) && !granted.includes(c.name));
 		const toRevoke = all.filter((c) => granted.includes(c.name));
 		if (toGrant.length > 0) {
 			rows.push([
@@ -546,16 +553,16 @@ export function createAdminPanel(deps: AdminPanelDeps): {
 				),
 			]);
 		}
-		rows.push([back("← Capabilities", ADMIN_ACTIONS.section, { section: "capabilities" })]);
+		rows.push([back("← Access & permissions", ADMIN_ACTIONS.section, { section: "capabilities" })]);
 		return panel(
 			`What ${level === "friend" ? "friends" : "members"} get`,
 			[
 				granted.length === 0
 					? `No capabilities are granted to the ${level} level.`
-					: `Granted to ${reach}: ${granted.map((n) => `**${escapeMarkdown(n)}**`).join(", ")}.`,
+					: `Granted to ${reach}: ${displayed(granted, level)}.`,
 				...(level === "member" && view.tierCapabilities.friend.length > 0
 					? [
-							`Members also get what friends get: ${view.tierCapabilities.friend.map((n) => `**${escapeMarkdown(n)}**`).join(", ")}.`,
+							`Members also get what friends get: ${displayed(view.tierCapabilities.friend, "member")}.`,
 						]
 					: []),
 			],
@@ -767,26 +774,6 @@ export function createAdminPanel(deps: AdminPanelDeps): {
 			const said = await eachCapability(
 				ctx,
 				ops.capabilities.revoke,
-				{ user: user.id, ...reasonArg(ctx) },
-				{ user },
-			);
-			return { reply: above(said, await personPanel(ctx, user)) };
-		}),
-		action(ADMIN_ACTIONS.grantAllForm, personOptions, (ctx) => {
-			const user = heldPerson(ctx);
-			return {
-				form: reasonForm(
-					`Grant ${user.displayName} everything`,
-					ADMIN_ACTIONS.grantAll,
-					personArgs(user),
-				),
-			};
-		}),
-		action(ADMIN_ACTIONS.grantAll, [...personOptions, reasonOpt], async (ctx) => {
-			const user = heldPerson(ctx);
-			const said = await run(
-				ops.capabilities["grant-all"],
-				ctx,
 				{ user: user.id, ...reasonArg(ctx) },
 				{ user },
 			);

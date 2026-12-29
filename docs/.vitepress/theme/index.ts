@@ -5,6 +5,7 @@
  */
 import type { Theme } from "vitepress";
 import DefaultTheme from "vitepress/theme-without-fonts";
+import PxAccessMatrix from "./components/PxAccessMatrix.vue";
 import PxCommand from "./components/PxCommand.vue";
 import PxCommandTray from "./components/PxCommandTray.vue";
 import PxHome from "./components/PxHome.vue";
@@ -31,6 +32,7 @@ import "./styles/components.css";
 export default {
 	extends: DefaultTheme,
 	enhanceApp({ app }) {
+		app.component("PxAccessMatrix", PxAccessMatrix);
 		app.component("PxCommand", PxCommand);
 		app.component("PxCommandTray", PxCommandTray);
 		app.component("PxHome", PxHome);

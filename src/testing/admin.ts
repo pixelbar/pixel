@@ -13,7 +13,6 @@ export type AdminOp =
 	| "set-level"
 	| "sync"
 	| "grant"
-	| "grant-all"
 	| "revoke"
 	| "grant-level"
 	| "revoke-level"
@@ -77,8 +76,7 @@ export async function runAdmin(
 			return go(ADMIN_ACTIONS.grant, { ...held, ...args });
 		case "revoke":
 			return go(ADMIN_ACTIONS.revoke, { ...held, ...args });
-		case "grant-all":
-			return go(ADMIN_ACTIONS.grantAll, { ...held, ...args });
+
 		case "grant-level":
 			return go(ADMIN_ACTIONS.levelGrant, args);
 		case "revoke-level":

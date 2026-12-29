@@ -26,7 +26,7 @@ Tiers are ordered: a higher tier includes everything a lower tier can do.
 
 `friend` and `member` are both **paid** memberships. Being in the Discord server, or being known to the bot, makes you a `guest` and nothing more.
 
-`admin` lives in a separate file, so changes to it are easy to see and review on their own. Admin status satisfies tier checks. It grants no capabilities and bypasses no restrictions.
+`admin` lives in a separate file, so changes to it are easy to see and review on their own. Each listed ID inherits every active capability. Explicit revocations and restrictions still apply.
 
 Each command states its tier, for example `access: { minTier: "member" }`. `/help` only lists commands the caller can use.
 
@@ -64,7 +64,7 @@ members:
 - Paths: `PIXEL_ADMINS_FILE` and `PIXEL_MEMBERS_FILE`, defaulting to `config/admins.yaml` and `config/members.yaml`.
 - **The real files are gitignored**, because they link Discord accounts to membership, which is personal data. The repo contains `config/admins.example.yaml` and `config/members.example.yaml`.
 - **Both files identify people the same way:** each entry is one person, with `ids`, a list of `"<platform>:<user id>"` (the same form as `actorRef` and the logs). One person can have several, for example one per platform, so people on other platforms can be told apart and linked once they exist (#16). An id may appear in only one entry per file. Only `discord:` is accepted for now.
-- **Admins are members too.** `admins.yaml` only says who is an admin. An admin entry's ids must all belong to one members entry, and only the ids listed there are admin: a second account in the same members entry keeps the person's membership level but isn't an admin. Each admin must also have an entry in `members.yaml`, which holds their membership level, capabilities and note. Pixel refuses to start if one is missing. An admin's effective tier is `admin` (which includes everything below it), and their entry's capabilities still apply. `/admin` → People → **Change level…** refuses admins, but `/admin` → People → **Grant capabilities…** works on them.
+- **Admin status is per ID.** Each entry in `admins.yaml` must match one record in `members.yaml`. Only the listed IDs inherit admin access, even if the record says `guest`. Other IDs on that record keep their membership access. Removing an ID from the admin list and reloading drops its automatic grants. Its personal and membership grants still apply.
 - **Moving from the old formats:** in both files, replace `discordId: "<id>"` with `ids: ["discord:<id>"]`, and drop the `name` from `admins.yaml` (it becomes the `note` of the admin's members entry). Add a members entry for each admin if they don't have one (`tier: member` is fine). Pixel refuses the old formats and says which entry is wrong, without echoing the ID.
 - **`members.yaml` is bot-managed.** Admin commands change it, so it needs a **writable, persistent, snapshotted volume**, not a read-only mount. `admins.yaml` stays hand-edited (read-only is fine) and no command can touch it.
 - `tier: guest` keeps the entry and its capabilities for someone who was demoted. They are treated as unlisted: no tier, not counted, and every tier-gated command refuses them.
@@ -92,7 +92,7 @@ Both files are loaded at startup into an in-memory view that is replaced as a wh
 
 If any step fails, both the file and the view are unchanged, and the caller gets a message that contains no personal data. Steps 1 to 5 contain no `await`, so Node can't interleave two changes. That is why no lock is needed (Pixel runs as a single instance). A capability-change DM is sent after those steps, and never fails the change.
 
-- **Admins are never written here.** Changing an admin's entry is refused.
+- **Admin status** is read only. The store can change an admin’s grants and restrictions.
 - **Every change is audited**: an `access.changed` log event with who did it (ID, name, handle), who it was done to (ID), and the tier and capabilities before and after. Notes are never logged. The change also becomes a Sentry breadcrumb, so error reports show recent access changes. Sentry is not the audit record; a dedicated admin audit log is planned (#31).
 - **Admin commands** use the store: `/admin` → People → **Change level…** sets someone to `member`, `friend` or `guest`, and `/admin` → People → **Look someone up…** shows what Pixel knows. Both are admin-only and private, act on the immutable user ID, refuse admins and bots, and say so when nothing would change. When the entry has no note, `set` writes the person's Discord username (or display name if there is none) as the note, so people reading the file can tell who is who; a note someone already wrote is never replaced. Like any note, it's for humans only and never decides anything. `guest` keeps the entry and capabilities; removing someone completely means editing the file by hand, then `/admin` → **Reload the access lists**. The optional reason goes into the audit log only (200 characters at most). Text from the file, such as a note, is shown as a code span, and names are escaped, so none of it can render as formatting, a link or a mention.
 - **Hand edits made while the bot runs** are picked up by the next change, or by `/admin` → **Reload the access lists** (admins only), which re-reads both files and keeps the old data if they are now invalid. Restarting also works. In local development, `just dev` restarts automatically when the files change.
@@ -144,32 +144,20 @@ flowchart TD
 
 ### Capabilities
 
-Some features should reach specific people, or everyone at a membership level, and not based on a Discord role. A **capability** is a named permission granted to an individual or to a whole level, for example `ha-doors` or `schedule-posts`. The Home Assistant ones (see "Home Assistant devices" below), scheduled posts (`/schedule`), setting the space state (`/spacestate`), parking (`/park`) and opening the building's doors through OpenR (`/openr`) are the ones that exist today.
+Use [the capability matrix](guide/tiers.md#capability-matrix) when choosing access. Every command and action needs an explicit tier. Add a capability only when someone needs extra trust. Keep its grant menu and dispatcher floor in step in `src/features/capabilities.ts`.
 
-- **Declared in code.** `src/features/capabilities.ts` lists every capability (name and description). Admins can only grant names that exist there, so a typo can't create a silent grant. A command that requires an unknown name stops startup.
-- **Commands require a tier and a capability**, for example `access: { minTier: "member", capability: "front-door" }`. **Both must hold**, so access can't outlive membership. The dispatcher is the only place this is checked, and the refusal is the same generic message as any other, with the real reason (`capability`) in the log.
-- **Only a grant gives one**: to the person, or to their membership level (see "Level grants" below). Never a Discord role, and never being an admin. An admin who needs one grants it to themselves, and that is audited like any other grant.
-- **Level grants** ([ADR 0019](adr/0019-level-capabilities.md)). The members file's optional `tiers:` section gives capabilities to everyone at a level:
+| Question | Rule |
+| --- | --- |
+| Where does a grant come from? | A person or a level in `members.yaml`. Friend grants also reach members. Admin IDs also inherit all active registry entries, including new ones. |
+| Can a guest use a grant? | No. Stored grants become inactive at guest. |
+| Can one person lose a level grant? | Yes. Their `revoked` list wins over all grants. A deliberate personal grant lifts that revocation. |
+| Can a role grant access? | Role sync can change membership, so protect mapped roles. Pixel never reads a role while checking a command. |
+| Can a grant override a restriction or tier? | No. Recheck each click and submission. For schedules, recheck at post time too. |
+| Who gets `ha-admin`? | Only IDs in `admins.yaml`. Pixel ignores old membership-level grants. |
 
-  ```yaml
-  tiers:
-    friend:
-      capabilities: [workshop]   # every friend and every member
-    member:
-      capabilities: [ha-lights]  # every member
-  members:
-    - ...
-  ```
+**Access & permissions** counts each person once. **People** shows inherited and inactive grants. Personal changes to held capabilities send a DM after the audited write. Level edits send none. Unknown names are ignored and reported on load or reload.
 
-  A grant reaches its level and every level above it, so a `friend` grant reaches members too. Only `friend` and `member` can be listed. It follows the level in a person's members entry, not their effective tier: an admin gets their own entry's level grants (usually `member`) and nothing more for being an admin. What someone holds is their own grants plus their level's, so promoting or demoting someone changes it at once. `/admin` → Capabilities → **What friends get** / **What members get** and `revoke-level` change the section through the store (audited as `set-tier-capabilities`, target `tier:<level>`). Nobody is DMed about a level change. Revoking from a level leaves individual grants alone. Any registered capability can be given to a level, `ha-doors` included, so think before giving a sensitive one to everyone.
-- **Revoking from one person** ([ADR 0024](adr/0024-capability-revocation.md)). An entry's optional `revoked:` list takes capabilities away from that person even when their level grants them, without touching anyone else at the level. What someone holds is their own grants plus their level's, minus their `revoked` list, so a revocation wins over every grant, their own included. `/admin` → People → **Revoke capabilities…** lists everything the person holds, their level's grants included; it removes their own grant and, when their level gives the capability, adds it to `revoked`, in one audited change. It follows the person: changing their level, or revoking the capability from the level and granting it again, doesn't lift it. **Grant capabilities…** (or **Grant every capability…**) lifts it, adding a grant of their own only for what their level doesn't give. The person's panel and **Capabilities in detail** show revocations, and the Capabilities section counts them.
-- **Guests never pass.** A guest holds no capabilities and is refused by every capability-gated command, even if the file lists some for them. Setting someone to guest therefore takes effect straight away, and their capabilities are kept but inactive.
-- **Hidden from `/help`** for people who lack it. Discord still lists every registered command, so "secret" means unauthorised people are refused, not that the command is invisible (see [`discord-command-visibility.md`](discord-command-visibility.md)).
-- **Admin commands** (admin only, private, audited through the store): `/admin` → People → **Grant capabilities…**, `/admin` → People → **Grant every capability…** (every capability that exists, as one audited change; later-added capabilities need another run), `/admin` → People → **Revoke capabilities…**, `grant-level` / `revoke-level` (above) and `/admin` → Capabilities (which also shows level grants, marked "from the member level"). The capability is picked from the registry. Granting to a guest is refused, since it would do nothing. With nothing registered they say "No capabilities are registered yet."
-- **The person is DMed** when an individual grant or revoke actually changes what they hold, counting what their level gives (so revoking a level grant from them sends one, and granting what their level already gives doesn't). The message names the capability (and its description). Every path that goes through `AccessStore.apply` does this, not only the slash command. A no-op apply sends nothing. If Discord can't deliver the DM (they have DMs from server members closed, they left the guild, Discord is down), Pixel logs it with `actorLogFields` of who made the change and the target's ID, does not fail the admin command, and never echoes the failure to the target. Message content is not logged. The Discord adapter implements a `DirectMessenger` port (`core/ports/direct-message.ts`); core never imports discord.js.
-- **Names in the file that don't exist** (for example after rolling back a release) are ignored. Pixel logs a warning and reports them to Sentry (names only), at startup and on `/admin` → **Reload the access lists**.
-
-**Threat model.** A grant, individual or by level, lives only in `members.yaml`, and only an admin from `admins.yaml` can change it, through the store. A compromised Discord server, a role change or a forged display name can't grant a capability, because Pixel never reads roles to decide access and identifies people only by ID. Someone who gains write access to the files, or to an admin account, can grant one, which is why every change is audited and why the files live on a protected volume.
+This updates [level grants](adr/0019-level-capabilities.md) and [revocation](adr/0024-capability-revocation.md). The blanket grant action is retired. See [the runbook](runbook.md#managing-access) for upgrades.
 
 ### Home Assistant devices
 
@@ -178,11 +166,10 @@ Controlling a device in Home Assistant (HA) is decided with capabilities, never 
 | | Needs |
 | --- | --- |
 | **See a device and read its status** | Its tier floor (`minTier`, `member` unless the file says `friend` or `admin`). No capability. |
-| **Act on a device** (run an action) | The tier floor, **and** `ha-admin` **or** the capability of the device's kind, **and** the action is one the file allows for that device. |
+| **Act on a device** (run an action) | Meet the device and control floors, hold the kind grant or inherited `ha-admin`, and use an allowed action. |
 
-The Home Assistant capabilities are `ha-admin` (any device, whatever its kind) and one per kind that can be controlled: `ha-lights`, `ha-switches` and `ha-doors`. A kind brings its own capability, so a new kind needs no change here. Sensors only report, so they have none. `schedule-posts` is separate: it lets a member schedule messages and native Discord polls (`/schedule`); see "Scheduled posts" in `architecture.md`. A schedule is paused if its creator loses that capability or their membership. `spacestate` is separate too: it lets a member set the space open or closed with `/spacestate set` (see "Setting the space state" in `architecture.md`). Nothing else gives it, and an admin without it is refused. `parking` lets a member get a spot at the gate with `/park` and see who's parked (`/parking`); managing the spots is `/admin` → Parking, which needs only the admin tier. `openr` lets a member open the doors listed in `OPENR_DOORS` with `/openr open`; the parking gate is never one of them, and only `/park` opens it, for someone it has just given a spot. Logging Pixel in to OpenR (`/admin` → OpenR) needs only the admin tier. OpenR itself only ever sees Pixel's own account, so it can't tell members apart: Pixel's tiers and capabilities are the whole fence ([ADR 0022](adr/0022-openr-doors.md)). `/admin` → Doors → **Switch door control off…** stops OpenR's doors and the gate too.
+Friends can control eligible lights. Switches and doors need membership. Admins inherit `ha-admin` and every kind grant. Revoking a kind such as `ha-doors` blocks that kind even with `ha-admin`. Revoking only `ha-admin` leaves the separate kind grants in place.
 
-- **Only a grant gives one**, to the person or to their level. Not a Discord role and not being a Pixel admin: an admin without the capability is refused, and grants it to themselves (audited) if they want it. Giving `ha-doors` or `ha-admin` to a level gives it to everyone at that level (and above).
 - **Guests never pass**, even holding `ha-admin`, because the device's tier floor is never guest. A demotion takes effect at once.
 - **A capability is narrow.** `ha-lights` doesn't reach a switch or a door, and `ha-admin` can't do what the devices file doesn't allow for that device.
 - **A refusal reveals nothing.** The person gets one message (`HOME_DENIED`) whether the device doesn't exist, they lack the tier or they lack the capability, so it never confirms a device is there, what kind it is or what they'd need. The log has the real reason (`tier`, `capability` or `action`) and who asked.
@@ -208,7 +195,7 @@ Access is decided from Pixel's own data. Where the Discord server uses roles, Pi
 
 #### Pending Discord roles
 
-With two-way sync enabled, an admin's level change that adds or removes a mapped role writes `pendingRoles` with the new level **before contacting Discord**. Every ID on that record uses the new level immediately. Even after a restart, stale roles on a second account cannot restore a guest's former access. Grants and explicit revocations stay on the record. A guest has no effective capabilities.
+With two-way sync enabled, an admin's level change that adds or removes a mapped role writes `pendingRoles` with the new level **before contacting Discord**. Every ID on that record uses the new level immediately. Even after a restart, stale roles on a second account cannot restore a guest's former access. Grants and explicit revocations stay on the record. Guest capabilities are inactive. Restrictions still apply.
 
 The private admin panel shows outstanding changes. **Sync their Discord roles** retries all linked accounts together. **Sync everyone** does the same for each pending person. Only a complete push for the current revision, level and accounts clears the marker. Inbound imports never set or clear it. A later role change can then update the level as usual. See [recovery and upgrades](runbook.md#role-sync-recovery).
 
@@ -227,7 +214,7 @@ The private admin panel shows outstanding changes. **Sync their Discord roles** 
 ## Privacy (GDPR)
 
 - Phase 1 Pixel stores the operator-maintained config files, small runtime state in `data/`, and **scheduled post content** in `data/schedules.yaml` (the text or poll someone asked Pixel to post, plus the creator's Discord ID), and **attendance poll answers** in `data/attendance.yaml` (each voter's Discord ID, display name and answer, until a week after the poll closes). Anyone (`guest`) may answer an attendance poll: the button runs `schedule.attend` through the dispatcher for whoever pressed it, by ID ([ADR 0025](adr/0025-attendance-poll-buttons.md)). It does not log message content.
-- `/whoami` shows a person their Discord ID and effective tier, so they can check what Pixel thinks.
+- `/whoami` shows a person their Discord ID, tier, commands, usable grants and active restrictions.
 - Logs and Sentry identify users by their platform ID (`discord:<id>`). We chose this over pseudonyms because pseudonyms change whenever the key is rotated, which breaks tracking one user's issues over time. Logs and Sentry also record the user's display name and Discord handle, so people can recognise who did something. IDs and names count as personal data under GDPR. The [privacy notice](privacy.md) says they are stored in logs and Sentry, and for how long. Message content and command arguments are never logged.
 - **Where logs go.** Every log line goes to the console, to a rotating file (`PIXEL_LOG_DIR`, about two weeks; readable only by the owner on a normal filesystem, while on Azure it sits on the Azure Files share, where anyone who can reach the Container App or the storage account can read it) and, `info` and above, to Sentry Logs. So the IDs, names and handles that appear in logs are kept in all three, under each one's retention (see the notice). Token shapes are masked in all of them.
 - Sentry's `dataCollection` options are all turned off: user info, headers, cookies, bodies, query params and stack-frame local variables. A `beforeSend` hook also scrubs anything that looks like a bot token.

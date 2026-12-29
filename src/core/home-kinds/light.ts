@@ -6,6 +6,7 @@ export const light: HomeKind = {
 	domains: ["light"],
 	attributes: [{ key: "brightness", label: "Brightness", format: "percent255" }],
 	capability: {
+		minTier: "friend",
 		name: "ha-lights",
 		description: "Switch the lights on the Home Assistant list on and off",
 	},

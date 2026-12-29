@@ -42,8 +42,7 @@ export type GrantTier = Exclude<MemberTier, "guest">;
 /**
  * Capabilities given to everyone at a membership level, in the members file's
  * `tiers:` section. A grant reaches its level and every level above it (a
- * friend grant reaches members too). It follows the members entry's level, so
- * being an admin adds nothing, and a guest gets none.
+ * friend grant reaches members too). Admin inheritance is separate and applies only to IDs in admins.yaml.
  */
 export type TierGrants = Readonly<Record<GrantTier, readonly string[]>>;
 
@@ -58,6 +57,8 @@ export type AccessView = {
 	readonly records: ReadonlyMap<string, MemberRecord>;
 	/** Capabilities given to whole membership levels. */
 	readonly tierCapabilities: TierGrants;
+	/** Active registry names. Never stored in the members file. */
+	readonly adminCapabilities: readonly string[];
 	readonly counts: { readonly admins: number; readonly members: number; readonly friends: number };
 	/** Non-fatal issues, safe to log (no IDs). */
 	readonly warnings: readonly string[];
