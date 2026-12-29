@@ -9,6 +9,10 @@ Until 1.0.0, releases stay on 0.x: `Added` bumps minor, `Fixed`/`Changed` (and t
 
 ## [Unreleased]
 
+### Changed
+
+- One `prod` approval now covers both deploying Pixel and registering Discord slash commands.
+
 ## [0.31.0] - 2026-12-29
 
 ### Added
