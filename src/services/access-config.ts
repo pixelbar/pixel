@@ -11,6 +11,7 @@ import type {
 } from "../core/ports/access-store.ts";
 import type { CapabilitySource } from "../core/ports/capability-source.ts";
 import type { TierSource } from "../core/ports/tier-source.ts";
+import { RESTRICTABLE } from "../core/restrictions.ts";
 
 /**
  * Loads the phase 1 access lists (config/admins.yaml, config/members.yaml).
@@ -58,6 +59,12 @@ const capabilities = z
 // passes a capability check, and admin status never implies one.
 const tierGrant = z.strictObject({ capabilities: capabilities.optional() });
 
+const restrictions = z
+	.array(z.strictObject({ feature: z.enum(RESTRICTABLE), until: z.iso.datetime().optional() }))
+	.refine(
+		(list) => new Set(list.map((r) => r.feature)).size === list.length,
+		"must not repeat a feature",
+	);
 const membersSchema = z.strictObject({
 	tiers: z.strictObject({ friend: tierGrant.optional(), member: tierGrant.optional() }).optional(),
 	members: z.array(
@@ -79,6 +86,7 @@ const membersSchema = z.strictObject({
 			capabilities: capabilities.optional(),
 			// Taken away even if their level grants it (ADR 0024).
 			revoked: capabilities.optional(),
+			restrictions: restrictions.optional(),
 		}),
 	),
 });
@@ -132,6 +140,14 @@ export function toRecord(entry: MemberEntry): MemberRecord {
 		...(entry.note !== undefined ? { note: entry.note } : {}),
 		capabilities: entry.capabilities ?? [],
 		revoked: entry.revoked ?? [],
+		...(entry.restrictions
+			? {
+					restrictions: entry.restrictions.map(({ feature, until }) => ({
+						feature,
+						...(until ? { until } : {}),
+					})),
+				}
+			: {}),
 	};
 }
 
@@ -304,6 +320,9 @@ export class ConfigTierSource implements TierSource {
 		this.#store = store;
 	}
 
+	restrictionsFor(actor: PlatformActor) {
+		return this.#store.view.records.get(actor.userId)?.restrictions ?? [];
+	}
 	async tierFor(actor: PlatformActor): Promise<Tier | null> {
 		if (actor.platform !== "discord") return null;
 		return this.#store.view.discord.get(actor.userId) ?? null;

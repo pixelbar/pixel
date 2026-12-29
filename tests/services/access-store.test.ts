@@ -76,6 +76,37 @@ function open(ops?: FileOps) {
 	});
 }
 
+it("persists guest restrictions across reload, promotion and capability edits", async () => {
+	const store = open();
+	const change = {
+		kind: "set-restriction",
+		id: NEW_ID,
+		feature: "feedback",
+		duration: "forever",
+	} as const;
+	await expect(store.apply({ ...change, duration: "lift" }, by)).rejects.toThrow("no restriction");
+	await store.apply(change, by);
+	expect(entries("access.changed").at(-1)?.obj).toMatchObject({
+		kind: "set-restriction",
+		before: null,
+		after: { tier: "guest", restrictions: [{ feature: "feedback" }] },
+	});
+	await store.apply({ ...change, feature: "attendance", duration: 1 }, by);
+	await store.apply({ kind: "set-tier", id: NEW_ID, tier: "member" }, by);
+	await store.apply({ kind: "set-capabilities", id: NEW_ID, grant: ["workshop"] }, by);
+	const reopened = open();
+	expect(reopened.view.records.get(NEW_ID)?.restrictions).toHaveLength(2);
+	await reopened.apply({ ...change, duration: "lift" }, by);
+	expect(open().view.records.get(NEW_ID)?.restrictions).toMatchObject([{ feature: "attendance" }]);
+});
+it.each([
+	"[{feature: admin}]",
+	"[{feature: food, until: tomorrow}]",
+	"[{feature: feedback}, {feature: feedback}]",
+])("refuses an invalid restriction %s", (restrictions) => {
+	writeFileSync(membersFile, `${MEMBERS}    restrictions: ${restrictions}\n`);
+	expect(() => open()).toThrow(AccessConfigError);
+});
 const read = () => readFileSync(membersFile, "utf8");
 const entries = (type: string) => logs.filter((l) => l.obj.event === type);
 

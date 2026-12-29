@@ -26,7 +26,7 @@ Tiers are ordered: a higher tier includes everything a lower tier can do.
 
 `friend` and `member` are both **paid** memberships. Being in the Discord server, or being known to the bot, makes you a `guest` and nothing more.
 
-`admin` lives in a separate file, so changes to it are easy to see and review on their own. Admins have every permission, whatever their entry in `members.yaml`.
+`admin` lives in a separate file, so changes to it are easy to see and review on their own. Admin status satisfies tier checks. It grants no capabilities and bypasses no restrictions.
 
 Each command states its tier, for example `access: { minTier: "member" }`. `/help` only lists commands the caller can use.
 
@@ -121,6 +121,22 @@ type TierSource = {
 Phase 1 has a single `ConfigTierSource`. Linked identities will use the same access store (several ids on one `members.yaml` entry). Discord roles are deliberately not a source: the role sync writes them into `members.yaml` instead (see "Discord role mirroring"). Neither the dispatcher nor any feature changes when a source is added.
 
 Handlers receive a `Principal { platform, userId, displayName, tier }`. They never receive raw platform objects they could misuse to make their own authorisation decisions.
+
+### Feature restrictions
+
+A restriction follows a person across linked IDs and level changes. Pixel reads it even for a guest. Each command, form, suggestion and button checks the current identity. A restriction on attendance covers voting only. It leaves scheduled posting alone.
+
+```mermaid
+flowchart TD
+    A{Meets tier and context?} -->|No| D[Refuse privately]
+    A -->|Yes| B{Feature restricted?}
+    B -->|Yes| D
+    B -->|No| C{Required grants present?}
+    C -->|No| D
+    C -->|Yes or none needed| E[Run handler]
+```
+
+`restrictions` is an optional list of unique features. An omitted `until` lasts until lifted. A UTC deadline expires at that instant, even across a restart. Unknown names, duplicates and invalid dates fail validation. See [the runbook](runbook.md#feature-restrictions).
 
 ### Capabilities
 

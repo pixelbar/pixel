@@ -29,7 +29,7 @@ import { MAX_MESSAGE_LENGTH, type PostedPoll, type Schedule } from "../../servic
  */
 
 /** Anyone in the server may answer. */
-export const ATTEND_ACCESS: Access = { minTier: "guest" };
+export const ATTEND_ACCESS: Access = { minTier: "guest", restriction: "attendance" };
 
 /** A results post up to this late (Pixel was down) still goes out. */
 const LATE_LIMIT_MS = 60 * 60_000;

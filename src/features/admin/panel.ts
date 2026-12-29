@@ -15,6 +15,13 @@ import { escapeMarkdown } from "../../core/format.ts";
 import type { AccessStore, GrantTier, MemberTier } from "../../core/ports/access-store.ts";
 import { MAX_REASON_LENGTH } from "../../core/ports/access-store.ts";
 import type { Embed, Reply } from "../../core/reply.ts";
+import {
+	activeRestrictions,
+	describeRestrictions,
+	FEATURE_LABELS,
+	RESTRICTABLE,
+	type RestrictedFeature,
+} from "../../core/restrictions.ts";
 import type { RoleMirror } from "../../core/role-mirror.ts";
 import type {
 	ActionContext,
@@ -53,6 +60,8 @@ export const ADMIN_ACTIONS = {
 	lookupForm: "admin.lookup-form",
 	person: "admin.person",
 	personAgain: "admin.person-again",
+	restrictionForm: "admin.restriction-form",
+	restrict: "admin.restrict",
 	levelForm: "admin.level-form",
 	levelSet: "admin.level-set",
 	grantAsk: "admin.grant-ask",
@@ -130,7 +139,7 @@ export type AdminOperations = {
 
 export type AdminPanelDeps = {
 	operations: AdminOperations;
-	access: Pick<AccessStore, "view">;
+	access: Pick<AccessStore, "view" | "apply">;
 	capabilities: Pick<CapabilityRegistry, "all" | "has">;
 	roles: Pick<RoleMirror, "states">;
 	routes: Pick<AnnouncementRoutes, "list" | "listRelease" | "listNotifications">;
@@ -143,6 +152,13 @@ export type AdminPanelDeps = {
 	parking: SubcommandDefinition;
 };
 
+const durations = [
+	{ value: "1", label: "24 hours" },
+	{ value: "7", label: "7 days" },
+	{ value: "30", label: "30 days" },
+	{ value: "forever", label: "Until lifted" },
+	{ value: "lift", label: "Lift restriction" },
+];
 const LEVELS: readonly MemberTier[] = ["member", "friend", "guest"];
 const GRANT_LEVELS: readonly GrantTier[] = ["friend", "member"];
 
@@ -223,6 +239,7 @@ export function createAdminPanel(deps: AdminPanelDeps): {
 					: [button("Grant every capability…", ADMIN_ACTIONS.grantAllForm, who)]),
 				button("Sync their Discord roles", ADMIN_ACTIONS.syncPerson, who),
 				button("Capabilities in detail", ADMIN_ACTIONS.personCapabilities, who),
+				button("Restrictions…", ADMIN_ACTIONS.restrictionForm, who),
 			]);
 			const all = deps.capabilities.all();
 			const toGrant = all.filter((c) => !held.includes(c.name));
@@ -245,7 +262,11 @@ export function createAdminPanel(deps: AdminPanelDeps): {
 			back("← People", ADMIN_ACTIONS.section, { section: "people" }),
 			...(user.isBot ? [] : [button("Refresh", ADMIN_ACTIONS.personAgain, personArgs(user))]),
 		]);
-		return { embeds: looked.embeds ?? [], private: true, controls: rows };
+		const active = activeRestrictions(record?.restrictions);
+		const embeds = [...(looked.embeds ?? [])];
+		if (active.length)
+			embeds.push({ title: "Restrictions", description: describeRestrictions(active) });
+		return { embeds, private: true, controls: rows };
 	}
 
 	const capabilitySelect = (
@@ -566,9 +587,7 @@ export function createAdminPanel(deps: AdminPanelDeps): {
 						label: TIER_LABELS[level],
 						value: level,
 						description:
-							level === "guest"
-								? "Keeps their entry, but gives no access"
-								: `A ${level} of Pixelbar`,
+							level === "guest" ? "Keeps their record and guest access" : `A ${level} of Pixelbar`,
 						...(level === current ? { selected: true } : {}),
 					})),
 				},
@@ -628,6 +647,63 @@ export function createAdminPanel(deps: AdminPanelDeps): {
 		),
 
 		// People
+		action(ADMIN_ACTIONS.restrictionForm, personOptions, (ctx) => ({
+			form: {
+				title: `Restrictions for ${heldPerson(ctx).displayName}`.slice(0, 45),
+				submit: { action: ADMIN_ACTIONS.restrict, args: personArgs(heldPerson(ctx)) },
+				fields: [
+					{
+						kind: "radio",
+						name: "feature",
+						label: "Feature",
+						options: RESTRICTABLE.map((value) => ({ value, label: FEATURE_LABELS[value] })),
+					},
+					{ kind: "radio", name: "duration", label: "Duration or action", options: durations },
+					reasonField(),
+				],
+			},
+		})),
+		action(
+			ADMIN_ACTIONS.restrict,
+			[
+				...personOptions,
+				choice("feature", "Feature", RESTRICTABLE),
+				choice(
+					"duration",
+					"Duration",
+					durations.map((d) => d.value),
+				),
+				reasonOpt,
+			],
+			async (ctx) => {
+				const user = heldPerson(ctx);
+				const duration = String(ctx.args.duration);
+				const feature = ctx.args.feature as RestrictedFeature;
+				await deps.access.apply(
+					{
+						kind: "set-restriction",
+						id: user.id,
+						feature,
+						duration:
+							duration === "lift" || duration === "forever"
+								? duration
+								: (Number(duration) as 1 | 7 | 30),
+						...reasonArg(ctx),
+					},
+					ctx.principal,
+				);
+				return {
+					reply: above(
+						{
+							text:
+								FEATURE_LABELS[feature] +
+								(duration === "lift" ? " restriction lifted." : " restriction saved."),
+						},
+						await personPanel(ctx, user),
+					),
+				};
+			},
+		),
 		action(ADMIN_ACTIONS.lookupForm, [], () => ({ form: lookupForm })),
 		action(
 			ADMIN_ACTIONS.person,

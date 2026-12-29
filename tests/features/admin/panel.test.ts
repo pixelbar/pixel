@@ -283,6 +283,22 @@ describe("/admin", () => {
 });
 
 describe("people", () => {
+	it("restricts a guest by ID and lifts the restriction without changing membership", async () => {
+		const t = setup();
+		const person = replyOf(await t.person({ ...GRACE, id: IDS.guest }));
+		const form = formOf(await t.click(person, "Restrictions…"));
+		expect(form.fields.map((f) => f.name)).toEqual(["feature", "duration", "reason"]);
+		const saved = replyOf(
+			await t.submit(form, { feature: "feedback", duration: "7", reason: "spam" }),
+		);
+		expect(JSON.stringify(saved)).toContain("Feedback until <t:");
+		expect(t.store.view.discord.has(IDS.guest)).toBe(false);
+		const lifted = replyOf(await t.submit(form, { feature: "feedback", duration: "lift" }));
+		expect(lifted.text).toContain("lifted");
+		expect(t.store.view.records.get(IDS.guest)?.restrictions).toBeUndefined();
+		expect((await t.submit(form, { feature: "admin", duration: "forever" })).kind).toBe("refused");
+	});
+
 	it("looks someone up on a form with a person picker", async () => {
 		const t = setup();
 		const people = await section(t, "people");
@@ -296,6 +312,7 @@ describe("people", () => {
 			"Grant every capability…",
 			"Sync their Discord roles",
 			"Capabilities in detail",
+			"Restrictions…",
 			"[Grant capabilities…]",
 			"[Revoke capabilities…]",
 			"← People",
@@ -322,6 +339,7 @@ describe("people", () => {
 			"Change level…",
 			"Sync their Discord roles",
 			"Capabilities in detail",
+			"Restrictions…",
 			"← People",
 			"Refresh",
 		]);

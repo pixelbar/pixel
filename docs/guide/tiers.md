@@ -1,6 +1,8 @@
 # Tiers and capabilities
 
-Two things decide what you can and can't do with Pixel: your **tier** and any **capabilities** you've been granted. Both are checked every time you run a command.
+Your **tier** gives you the basics. Some features also need a **capability**. An admin can restrict a single feature for anyone, including a guest.
+
+For example, someone spamming Fishbot can lose access to it for a week and still answer attendance polls.
 
 ## Tiers
 

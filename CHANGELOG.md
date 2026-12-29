@@ -9,6 +9,10 @@ Until 1.0.0, releases stay on 0.x: `Added` bumps minor, `Fixed`/`Changed` (and t
 
 ## [Unreleased]
 
+### Added
+
+- Admins can restrict one community feature for a person, including a guest, for a day, a week, 30 days or until lifted. Use `/admin` → People → **Restrictions…**.
+
 ## [0.30.0] - 2026-12-28
 
 ### Added

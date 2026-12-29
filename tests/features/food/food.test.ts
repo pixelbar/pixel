@@ -106,7 +106,11 @@ describe("/food", () => {
 	it("requires member tier and the capability", () => {
 		const { feature } = setup();
 		const food = feature.commands?.[0];
-		expect(food?.access).toEqual({ minTier: "member", capability: "food-wishlist" });
+		expect(food?.access).toEqual({
+			minTier: "member",
+			capability: "food-wishlist",
+			restriction: "food",
+		});
 	});
 
 	it("shows an empty wishlist", async () => {

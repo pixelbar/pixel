@@ -398,7 +398,7 @@ describe("who may schedule", () => {
 		for (const action of feature.actions ?? []) {
 			expect(action.access).toEqual(
 				action.name === ATTEND_ACTION
-					? { minTier: "guest" }
+					? { minTier: "guest", restriction: "attendance" }
 					: { minTier: "member", capability: "schedule-posts" },
 			);
 		}

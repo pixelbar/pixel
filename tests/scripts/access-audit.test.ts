@@ -16,6 +16,15 @@ const person = (id: string, tier: string, extra = "") =>
 	`  - ids: ["${id}"]\n    tier: ${tier}\n${extra}`;
 
 describe("membersAudit", () => {
+	it("shows feature restrictions in the hand edit diff", () => {
+		const changes = membersAudit(
+			members(person(A, "guest")),
+			members(person(A, "guest", "    restrictions: [{feature: fishbot}]\n")),
+		);
+		expect(changes).toMatchObject([{ kind: "set-restriction", target: A }]);
+		expect(changes.map(describeAudit).join("")).toContain("fishbot@forever");
+	});
+
 	it("records a new person, a level change, new capabilities and a removal", () => {
 		const before = members(person(A, "member") + person(B, "friend") + person(C, "member"));
 		const after = members(

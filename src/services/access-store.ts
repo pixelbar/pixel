@@ -36,6 +36,7 @@ import type {
 } from "../core/ports/access-store.ts";
 import { MAX_REASON_LENGTH } from "../core/ports/access-store.ts";
 import type { ErrorReporter } from "../core/ports/error-reporter.ts";
+import { activeRestrictions } from "../core/restrictions.ts";
 import {
 	AccessConfigError,
 	type AccessConfigPaths,
@@ -279,6 +280,30 @@ export class FileAccessStore implements AccessStore {
 			}
 		}
 
+		if (change.kind === "set-restriction") {
+			const { feature, duration } = change;
+			const remaining = activeRestrictions(before?.restrictions).filter(
+				(r) => r.feature !== feature,
+			);
+			if (duration === "lift") {
+				if (!before?.restrictions?.some((r) => r.feature === feature))
+					throw new AccessStoreError("There is no restriction to lift.");
+			} else {
+				remaining.push(
+					duration === "forever"
+						? { feature }
+						: { feature, until: new Date(Date.now() + duration * 86_400_000).toISOString() },
+				);
+			}
+			if (!before) edit(doc, { kind: "set-tier", id, tier: "guest" }, index, undefined, undefined);
+			const path = ["members", index < 0 ? current.length : index, "restrictions"];
+			if (remaining.length) doc.setIn(path, doc.createNode(remaining));
+			else doc.deleteIn(path);
+			this.#save(doc, raw);
+			const after = this.#view.records.get(id) as MemberRecord;
+			this.#audit(change, by, before, after);
+			return { before, after };
+		}
 		if (change.kind === "set-capabilities" && !before) {
 			throw new AccessStoreError("That person isn't in the access list yet. Set their tier first.");
 		}
@@ -495,6 +520,7 @@ function summarise(record: MemberRecord | null) {
 				tier: record.tier,
 				capabilities: record.capabilities,
 				revoked: record.revoked,
+				...(record.restrictions ? { restrictions: record.restrictions } : {}),
 				...(record.pendingRoles ? { pendingRoles: true } : {}),
 			}
 		: null;
@@ -581,7 +607,7 @@ function setList(
 /** Edits the YAML document in place, keeping comments, order and quoting. `note` is new only. */
 function edit(
 	doc: ReturnType<typeof parseDocument>,
-	change: Exclude<AccessChange, { kind: "confirm-roles" }>,
+	change: Extract<AccessChange, { kind: "set-tier" | "set-capabilities" }>,
 	index: number,
 	note: string | undefined,
 	capabilityWrite:

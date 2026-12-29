@@ -10,12 +10,12 @@ export function createFishbotFeature(): Feature {
 			{
 				name: "fishbot",
 				description: "QuakeNet nostalgia: fish go m00!",
-				access: { minTier: "guest" },
+				access: { minTier: "guest", restriction: "fishbot" },
 				subcommands: [
 					{
 						name: "say",
 						description: "Try a classic Fishbot phrase (start typing for suggestions)",
-						access: { minTier: "guest" },
+						access: { minTier: "guest", restriction: "fishbot" },
 						options: [
 							{
 								name: "phrase",
@@ -44,7 +44,7 @@ export function createFishbotFeature(): Feature {
 					{
 						name: "trout",
 						description: "Give someone a harmless slap with a large trout",
-						access: { minTier: "guest" },
+						access: { minTier: "guest", restriction: "fishbot" },
 						options: [
 							{
 								name: "user",
@@ -65,13 +65,13 @@ export function createFishbotFeature(): Feature {
 					{
 						name: "feed",
 						description: "Feed Fishbot hundreds and thousands",
-						access: { minTier: "guest" },
+						access: { minTier: "guest", restriction: "fishbot" },
 						handler: async () => ({ text: "MEDI.. er.. FISHBOT" }),
 					},
 					{
 						name: "pet",
 						description: "Give Fishbot a friendly stroke",
-						access: { minTier: "guest" },
+						access: { minTier: "guest", restriction: "fishbot" },
 						handler: async ({ principal }) => ({
 							text: `*m00s loudly at ${inlineCode(principal.displayName, 80, "a friend")}.*`,
 						}),
@@ -79,7 +79,7 @@ export function createFishbotFeature(): Feature {
 					{
 						name: "cookie",
 						description: "Sneak a cookie away from Fishbot",
-						access: { minTier: "guest" },
+						access: { minTier: "guest", restriction: "fishbot" },
 						handler: async () => ({ text: ":(" }),
 					},
 				],

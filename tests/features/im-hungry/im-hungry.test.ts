@@ -95,6 +95,7 @@ describe("/im-hungry", () => {
 		expect(feature.commands?.[0]?.access).toEqual({
 			minTier: "member",
 			capability: "im-hungry",
+			restriction: "im-hungry",
 		});
 	});
 
