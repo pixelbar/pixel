@@ -283,10 +283,10 @@ jobs:
           disable_telemetry: true
 
   prod-cd:
-    name: Deploy prod
+    name: Deploy prod and register slash commands
     needs: [bump, publish]
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     environment: prod
     permissions:
       contents: read
@@ -315,6 +315,24 @@ jobs:
             echo "Fail closed. Image ${{ needs.publish.outputs.image }} was published. Not inventing credentials. This job does not apply Terraform and does not touch pixel-dev."
             exit 1
           fi
+
+      # Prepare registration before changing prod. Both steps share one approval.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ needs.bump.outputs.sha }}
+
+      - uses: pnpm/action-setup@d9184bf108216479bc5a137cc391f4d7b14c870b # v6.1.0
+
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4.0.0
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
 
       - uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
         with:
@@ -348,45 +366,16 @@ jobs:
           min="$(az containerapp show -g "${resource_group}" -n "${app_name}" --query "properties.template.scale.minReplicas" -o tsv)"
           max="$(az containerapp show -g "${resource_group}" -n "${app_name}" --query "properties.template.scale.maxReplicas" -o tsv)"
           echo "Running ${running} min=${min} max=${max} (${TAG})"
+          if [ "${running}" != "${IMAGE}" ]; then
+            echo "::error::Expected ${IMAGE} on ${app_name}. Refusing to register slash commands."
+            exit 1
+          fi
           if [ "${max}" != "1" ] || [ "${min}" != "1" ]; then
             echo "Replica count is not 1 (min=${min} max=${max}). Two bots on one token would answer twice."
             exit 1
           fi
-          echo "Rolled ${IMAGE} as ${TAG}. The next job registers slash commands on the prod guild."
+          echo "Rolled ${IMAGE} as ${TAG}. The next step registers slash commands on the prod guild."
           echo "Never copy pixel-dev-kv / Mini Discord tokens into prod."
-
-  register-prod:
-    name: Register prod slash commands
-    needs: [bump, prod-cd]
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    environment: prod
-    permissions:
-      contents: read
-      id-token: write
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          ref: ${{ needs.bump.outputs.sha }}
-
-      - uses: pnpm/action-setup@d9184bf108216479bc5a137cc391f4d7b14c870b # v6.1.0
-
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        with:
-          node-version-file: .nvmrc
-          cache: pnpm
-
-      - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4.0.0
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-
-      - uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
-        with:
-          client-id: ${{ vars.ARM_CLIENT_ID }}
-          tenant-id: ${{ vars.ARM_TENANT_ID }}
-          subscription-id: ${{ vars.ARM_SUBSCRIPTION_ID }}
 
       - name: Register slash commands on the prod guild
         run: |
@@ -414,7 +403,7 @@ jobs:
             exit 1
           fi
           if ! token="$(az keyvault secret show --id "${token_url}" --query value -o tsv)"; then
-            echo "::error::Cannot read discord-token. A maintainer sets github_register_principal_id in infra/envs/prod and applies (ADR 0014). Until then: just register prod on a laptop, or re-run this job after the apply."
+            echo "::error::Cannot read discord-token. A maintainer sets github_register_principal_id in infra/envs/prod and applies (ADR 0014). The image is already deployed. Use just register prod from the release commit to retry registration alone."
             exit 1
           fi
           echo "::add-mask::${token}"
