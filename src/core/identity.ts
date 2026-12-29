@@ -28,6 +28,13 @@ export class IdentityService {
 		const granted = await Promise.all(
 			this.#capabilitySources.map((source) => source.capabilitiesFor(actor)),
 		);
-		return { ...resolved, capabilities: [...new Set(granted.flat())] };
+		const revoked = new Set(
+			this.#capabilitySources.flatMap((source) => source.revokedFor?.(actor) ?? []),
+		);
+		return {
+			...resolved,
+			capabilities: [...new Set(granted.flat())].filter((name) => !revoked.has(name)),
+			...(revoked.size ? { revoked: [...revoked] } : {}),
+		};
 	}
 }

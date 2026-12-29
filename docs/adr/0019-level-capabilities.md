@@ -3,6 +3,8 @@
 * Status: accepted
 * Date: 2026-10-28
 
+**Update.** The [current rules](../identity-and-access.md#capabilities) supersede the admin exception below. Admin IDs inherit all active capabilities. Membership levels cannot grant `ha-admin`.
+
 ## Context
 
 Capabilities (#28) were granted only to individual people, and the rule was that nothing implies one: not a tier, not a role, not being an admin. Some capabilities are meant for everyone at a level, for example `ha-lights` for every member. Granting one to each member separately is tedious, is easy to forget for a new member, and leaves grants behind when someone stops paying (they become inactive at guest, but stay in the file).

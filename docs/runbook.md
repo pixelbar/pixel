@@ -166,11 +166,13 @@ That's all: Pixel updates `members.yaml` itself (writing the person's Discord us
 
 **If you edited a file and Pixel won't start:** run `just validate-config`. It names the file, the position and the field, never the value. Fix that and start again. A bad `admins.yaml` or a missing admin list is a startup failure by design. `members.yaml.bak` is the previous good copy if you need to go back.
 
-**Before upgrading** review existing `schedule-posts` grants, including old friend grants and anyone given every capability. Friends holding it can now schedule posts. Remove unwanted grants before rollout. Switch control now needs member access. A level grant of `ha-admin` is ignored. Grant it directly only to admins who need it. Keep door grants narrow.
+**Before upgrading** review existing `schedule-posts` grants, including old friend grants and anyone given every capability. Friends holding it can now schedule posts. Remove unwanted grants before rollout. Switch control now needs member access. Review every ID in `admins.yaml`. Admins inherit every active capability, including Home Assistant, OpenR, parking and the doorbell. The door switch, allowed actions and booking checks still apply.
+
+**Admin grants are automatic.** No sync or file migration is needed. Removing an admin ID and reloading removes its automatic grants. Check for separate personal and level grants. To block one Home Assistant kind, revoke that kind. Revoking only `ha-admin` leaves the individual kinds available.
 
 | Task | In `/admin` |
 | --- | --- |
-| Check a person | People → Look someone up → Access & permissions in detail |
+| Check a person | People → Look someone up → Capabilities in detail |
 | Add or remove grants | People → Grant capabilities or Revoke capabilities |
 | Change a level’s grants | Access & permissions → What friends get or What members get |
 | Stop abuse | People → Restrictions |
@@ -210,7 +212,7 @@ The events to look for: `command.executed` (with `outcome`), `command.denied`, `
 **Stop someone using Pixel.** Pixel has no block list of its own (#6 decided Discord's own moderation covers it):
 
 1. **Ban or time them out in Discord** (Server Settings → Members). A banned person can't use any command.
-2. If they were a member or friend, run `/admin` → People → **Change level…**, and revoke any capabilities with `/admin` → People → **Revoke capabilities…**, so nothing lingers if they come back.
+2. For an admin, remove their ID from `admins.yaml` and reload the access lists. If they were a member or friend, run `/admin` → People → **Change level…**, and revoke any capabilities with `/admin` → People → **Revoke capabilities…**, so nothing lingers if they come back.
 3. Note what you did and why.
 
 If you suspect someone's **account was taken over** (for example it is unlocking things or running device actions it never used to), do 1 and 2 at once, then check the logs for what it did, and tell the board.
@@ -428,7 +430,7 @@ Pixel opens the building's doors (`/openr open door:`) and the parking gate (`/p
 3. Set the building and doors: `openr_building_id`, `openr_doors` (`Entrance=103, Living room=203`: the names people pick, and OpenR's door IDs) and `openr_gate_door` in that env's `terraform.tfvars`, then apply (locally: `OPENR_BUILDING_ID`, `OPENR_DOORS`, `OPENR_GATE_DOOR`). To find the IDs, put the account in the env file and run `just openr-doors <env>`: it logs in (asking for the code OpenR emails), lists the buildings and doors the account can see with their IDs, marks the ones it can open, prints a suggested `OPENR_BUILDING_ID` and `OPENR_DOORS`, and logs out again. It's read-only and leaves Pixel's own session alone. (The IDs are also in the OpenR dashboard's address bar, `/buildings/<building>/doors/<door>`.) Never list the gate in `openr_doors`: only `/park` opens it, and startup refuses it. On **dev**, think twice before setting real doors: dev would open the real building.
 4. Restart Pixel, and run `just register dev` (or `prod`) so Discord shows `/openr`.
 5. Log in: `/admin` → OpenR → **Log in**. OpenR emails a code to Pixel's account; pass it on with `/admin` → OpenR → **Enter the code…** within 10 minutes. `/admin` → OpenR should say logged in.
-6. Grant the capability to the members who may open doors: `/admin` → People → **Grant capabilities…**. Being an admin is not enough. The gate needs `parking` and a booking.
+6. Grant the capability to the members who may open doors: `/admin` → People → **Grant capabilities…**. Pixel admins inherit it automatically. The gate needs `parking` and a booking.
 7. Check the [shared door switch](#door-control-after-deployment-or-restart) and enable it if needed. Logging in alone leaves the switch unchanged.
 
 | I want to… | Do this |
@@ -466,7 +468,7 @@ Pixel opens the building's doors (`/openr open door:`) and the parking gate (`/p
 2. **Give Pixel a key.** In pixel-phone, `just api-key pixel` makes one; add it as `{ id: pixel, key: … }` to pixel-phone's `API_KEYS_YAML` (keeping the `home-assistant` line), push and restart pixel-phone. Put the same key in Pixel's `.env.dev` as `PIXEL_PHONE_API_KEY` and `just secrets-push dev` (Key Vault `pixel-phone-api-key`).
 3. **Point Pixel at pixel-phone.** In Pixel's dev `terraform.tfvars`, set `pixel_phone_queue_url` (`https://pixelphonedevst.queue.core.windows.net/phone-events`) and `pixel_phone_url` (pixel-phone dev's address), and apply. Terraform also sets `AZURE_CLIENT_ID`, so Pixel signs in as its identity. Do step 2 first: the app can't start without the secret once these are set. Locally, set `PIXEL_PHONE_QUEUE_URL`, `PIXEL_PHONE_URL` and `PIXEL_PHONE_API_KEY` in `.env`, `az login`, and make sure your own account has the queue role.
 4. **Pick the channel:** `/admin` → Doorbell → **Set the channel…**. Everyone who can see it sees when someone's at the door and who answered.
-5. **Say who may answer:** `/admin` → Access & permissions → **What friends get** → grant `doorbell` (that reaches members too). Revoke it from one person with `/admin` → People. Being an admin is not enough.
+5. **Say who may answer:** `/admin` → Access & permissions → **What friends get** → grant `doorbell` (that reaches members too). Revoke it from one person with `/admin` → People. Pixel admins inherit it automatically.
 6. **Check:** the logs say `pixel_phone.reading` at startup. Run pixel-phone's call simulator (or ring the dev number): within about two seconds `pixel_phone.event` and `doorbell.posted` appear and the post shows up with **Answer**. Press it: "You're on it!", and the post says you answered.
 
 | I see… | It means |
@@ -495,7 +497,7 @@ Members with the `spacestate` capability can set the space open or closed with `
 2. On Azure, first put `SPACESTATE_USER` and `SPACESTATE_TOKEN` in `.env.<env>` and `just secrets-push <env>`, which creates the Key Vault secrets `spacestate-user` and `spacestate-token`. Then set `spacestate_api_url` in the environment's `terraform.tfvars` and apply. Terraform only references the two secrets; it never writes them.
 3. Optional: if the API needs extra request headers, set `SPACESTATE_ADDITIONAL_HEADERS` to a JSON object such as `{"X-Example": "value"}`. It is a secret so the values stay out of the public repository. On Azure, push it with `just secrets-push <env>` (Key Vault secret `spacestate-additional-headers`) first, then set `spacestate_additional_headers_enabled = true` and apply.
 4. Restart Pixel, then run `just register dev` (or `prod`) so Discord shows `/spacestate`.
-5. An admin grants the capability: `/admin` → People → **Grant capabilities…**. Being an admin is not enough.
+5. An admin grants the capability: `/admin` → People → **Grant capabilities…**. Pixel admins inherit it automatically.
 6. Try `/spacestate set state:open`, then check `/status`. Pixel follows the state it reads back from SpaceAPI, so the change is announced the usual way.
 
 **Turn it off:** unset all three variables (on Azure, unset `spacestate_api_url`). The command stays but says it isn't set up. To stop one person, revoke their capability.

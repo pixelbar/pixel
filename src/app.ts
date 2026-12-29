@@ -122,6 +122,10 @@ export function buildCore(
 	// Missing or invalid files throw here, so Pixel never starts with "everyone is a guest".
 	const access = FileAccessStore.open({
 		paths: config.access,
+		adminCapabilities: capabilities
+			.all()
+			.filter((c) => !c.dormant)
+			.map((c) => c.name),
 		logger,
 		reporter,
 		notify: capabilityNotify,

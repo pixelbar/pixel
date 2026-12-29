@@ -7,5 +7,6 @@ import type { PlatformActor } from "../access.ts";
  */
 export type CapabilitySource = {
 	name: string;
+	revokedFor?(actor: PlatformActor): readonly string[];
 	capabilitiesFor(actor: PlatformActor): Promise<readonly string[]>;
 };

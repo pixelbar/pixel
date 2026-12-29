@@ -10,8 +10,8 @@
 # capabilities and note.
 #
 # Optional: capabilities for everyone at a level. A friend grant reaches
-# members too. Only friend and member can be listed. An admin gets their own
-# entry's level grants, and nothing more for being an admin.
+# members too. Only friend and member can be listed. IDs in admins.yaml inherit
+# every active capability automatically. Personal revocations still win.
 # tiers:
 #   friend:
 #     capabilities: [ha-lights]

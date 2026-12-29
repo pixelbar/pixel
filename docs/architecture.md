@@ -155,7 +155,7 @@ type Feature = {
 
 - **Registry** collects features. It refuses to register a command or an action without `access.minTier` and refuses duplicate names.
 - **Feature restrictions** live on the person in `members.yaml`. The dispatcher checks them on every interaction, including guest actions. See [the decision flow](identity-and-access.md#feature-restrictions).
-- **IdentityService** asks each `TierSource` for a tier and keeps the highest. Phase 1 has only the config source.
+- **IdentityService** asks each `TierSource` for a tier and keeps the highest. Phase 1 has only the config source. The access store combines personal and tier grants with every active registry entry for exact admin IDs, then removes revocations. Inherited grants never get written to disk.
 - **Dispatcher** handles each command in order:
   1. rate-limit, which is cheap and protects the tier sources
   2. resolve identity
@@ -330,7 +330,7 @@ The list and a device's panel only read. `/ha` has a floor of `friend` (the lowe
 
 ### Changing devices: the buttons
 
-Friends can control eligible lights. Switches and doors require membership. All need the matching grant. Only an admin with an individual `ha-admin` grant can act across kinds.
+Friends can control eligible lights. Switches and doors require membership. All need the matching grant. Admins inherit `ha-admin`. Revoking a kind blocks that kind even with `ha-admin`.
 
 A device's buttons in `/ha` are the one place Pixel changes something in the real world, so they're strict and honest. Each button is one of the kind's actions (`on`, `off`, `toggle` for lights and switches; `lock`, `unlock` for doors), and the kind's catalogue decides the service call: `on` on a light is `light.turn_on` on that entity, and nothing outside the catalogue can be sent. People can't pass a service name or any data. Pixel never offers or runs unlatch (`open` / `lock.open`).
 

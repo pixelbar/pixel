@@ -466,12 +466,57 @@ describe("buildCore", () => {
 			expect(fields).toContainEqual({ name: "Restrictions", value: "Feedback until lifted" });
 			expect(fields?.find((f) => f.name === "Commands")?.value).toContain("/schedule");
 			expect(fields?.find((f) => f.name === "Commands")?.value).not.toContain("/feedback");
-			expect(JSON.stringify(await who(IDS.admin))).not.toContain("ha-admin");
-			await runAdmin(dispatcher, "grant", { capability: "ha-admin" }, { ...person, id: IDS.admin });
 			expect(JSON.stringify(await who(IDS.admin))).toContain("ha-admin");
 			const detail = JSON.stringify((await runAdmin(dispatcher, "list", {}, friend)).reply);
 			expect(detail).toContain("inactive, needs member");
 			expect(detail).toContain("feature offline");
+		});
+		it.each(["member", "guest"])(
+			"inherits only on the exact admin ID on a shared %s record until removed and reloaded",
+			async (level) => {
+				const members = `members:
+  - ids: ["discord:${IDS.admin}", "discord:${IDS.friend}"]
+    tier: ${level}
+  - ids: ["discord:${IDS.member}"]
+    tier: member
+`;
+				writeFileSync(config.access.membersFile, members);
+				const { access, dispatcher, capabilities } = buildCore(
+					config,
+					silentLogger,
+					nullErrorReporter,
+				);
+				const active = capabilities
+					.all()
+					.filter((c) => !c.dormant)
+					.map((c) => c.name);
+				const who = async (id: string) =>
+					(
+						await dispatcher.dispatch({ actor: actor({ userId: id }), command: "whoami", args: {} })
+					).reply.embeds?.[0]?.fields?.find((f) => f.name === "Active capabilities")?.value;
+				expect(await who(IDS.admin)).toBe(active.join(", "));
+				expect(await who(IDS.friend)).toBe("None");
+				expect(readFileSync(config.access.membersFile, "utf8")).toBe(members);
+				writeFileSync(config.access.adminsFile, `admins:\n  - ids: ["discord:${IDS.member}"]\n`);
+				await access.reload(actor({ userId: IDS.admin }));
+				expect(await who(IDS.admin)).toBe("None");
+				expect(await who(IDS.member)).toBe(active.join(", "));
+			},
+		);
+		it("shows, revokes and restores automatic access without saving personal grants", async () => {
+			const { access, dispatcher } = buildCore(config, silentLogger, nullErrorReporter);
+			const target = { ...person, id: IDS.admin };
+			expect(JSON.stringify((await runAdmin(dispatcher, "list", {}, target)).reply)).toContain(
+				"inherited as admin",
+			);
+			expect(
+				JSON.stringify((await runAdmin(dispatcher, "whois", {}, target)).reply.controls),
+			).not.toContain("Grant capabilities…");
+			await runAdmin(dispatcher, "revoke", { capability: "openr" }, target);
+			expect(access.view.records.get(IDS.admin)?.revoked).toEqual(["openr"]);
+			await runAdmin(dispatcher, "grant", { capability: "openr" }, target);
+			expect(access.view.records.get(IDS.admin)?.revoked).toEqual([]);
+			expect(access.view.records.get(IDS.admin)?.capabilities).toEqual([]);
 		});
 		it("registers the Home Assistant capabilities, so admins can grant them", async () => {
 			const core = buildCore(config, silentLogger, nullErrorReporter);

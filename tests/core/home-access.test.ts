@@ -125,7 +125,12 @@ describe("acting on a device: every combination", () => {
 		}
 	}
 
-	it("refuses a Pixel admin who holds no capability: being an admin isn't one", () => {
+	it("honours explicit kind revocations even with inherited ha-admin", () => {
+		const admin = { ...person("admin", [HA_ADMIN, "ha-lights"]), revoked: ["ha-doors"] };
+		expect(canActOnDevice(device("door", {}, ["unlock"]), "unlock", admin).allowed).toBe(false);
+		expect(canActOnDevice(device("light"), "on", admin).allowed).toBe(true);
+	});
+	it("refuses an admin with no remaining HA capabilities", () => {
 		expect(canActOnDevice(device("light"), "on", person("admin"))).toEqual({
 			allowed: false,
 			reason: "capability",

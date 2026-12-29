@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { parse, YAMLParseError } from "yaml";
 import { z } from "zod";
 import { type PlatformActor, splitRef, type Tier } from "../core/access.ts";
-import { CAPABILITY_NAME, heldCapabilities } from "../core/capabilities.ts";
+import { accountGrants, CAPABILITY_NAME, heldCapabilities } from "../core/capabilities.ts";
 import type {
 	AccessView,
 	MemberRecord,
@@ -109,10 +109,13 @@ export function loadAccessConfig(paths: AccessConfigPaths): AccessConfig {
 }
 
 /** Like `loadAccessConfig`, but also returns the parsed admins so a store can rebuild its view. */
-export function loadAccessFiles(paths: AccessConfigPaths) {
+export function loadAccessFiles(
+	paths: AccessConfigPaths,
+	adminCapabilities: readonly string[] = [],
+) {
 	const admins = parseAdmins(readFile(paths.adminsFile), paths.adminsFile);
 	const members = parseMembers(readFile(paths.membersFile), paths.membersFile);
-	return { admins, view: buildAccessConfig(admins, members, paths) };
+	return { admins, view: buildAccessConfig(admins, members, paths, adminCapabilities) };
 }
 
 /** Each admin as the list of their IDs. */
@@ -200,6 +203,7 @@ export function buildAccessConfig(
 	admins: readonly (readonly string[])[],
 	{ members, tiers }: MembersFile,
 	paths: AccessConfigPaths,
+	adminCapabilities: readonly string[] = [],
 ): AccessConfig {
 	assertUniqueAcross(
 		admins.map((admin) => admin),
@@ -265,6 +269,7 @@ export function buildAccessConfig(
 	return {
 		discord,
 		records,
+		adminCapabilities,
 		tierCapabilities: { friend: currentGrants(tiers.friend), member: currentGrants(tiers.member) },
 		counts,
 		warnings: [],
@@ -352,7 +357,7 @@ export class ConfigTierSource implements TierSource {
 
 /**
  * Capabilities straight from the access store: the person's own, plus what their
- * membership level gets, minus what was revoked from them. The dispatcher
+ * membership level or admin ID gets, minus what was revoked from them. The dispatcher
  * decides whether they count.
  */
 export class StoreCapabilitySource implements CapabilitySource {
@@ -363,11 +368,15 @@ export class StoreCapabilitySource implements CapabilitySource {
 		this.#store = store;
 	}
 
+	revokedFor(actor: PlatformActor) {
+		return this.#store.view.records.get(actor.userId)?.revoked ?? [];
+	}
+
 	async capabilitiesFor(actor: PlatformActor): Promise<readonly string[]> {
 		if (actor.platform !== "discord") return [];
-		const { records, tierCapabilities } = this.#store.view;
-		const record = records.get(actor.userId);
+		const view = this.#store.view;
+		const record = view.records.get(actor.userId);
 		if (!record) return [];
-		return heldCapabilities(record, tierCapabilities);
+		return heldCapabilities(record, accountGrants(view, actor.userId));
 	}
 }

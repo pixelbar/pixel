@@ -1,5 +1,6 @@
 import { highestTier, splitRef, TIER_LABELS, type Tier } from "../../core/access.ts";
 import {
+	accountGrants,
 	type CapabilityRegistry,
 	eligible,
 	heldCapabilities,
@@ -86,7 +87,7 @@ export function createCapabilitySubgroup(deps: CapabilityCommandDeps): SubgroupD
 				if (!eligible(capabilities.get(name), tier))
 					throw new UserFacingError("That capability isn’t available at this access level.");
 				const record = view.records.get(target.id);
-				if (record && heldCapabilities(record, view.tierCapabilities).includes(name)) {
+				if (record && heldCapabilities(record, accountGrants(view, target.id)).includes(name)) {
 					return { text: `${describe(target)} already has ${name}. Nothing changed.` };
 				}
 				await access.apply(
@@ -128,7 +129,7 @@ export function createCapabilitySubgroup(deps: CapabilityCommandDeps): SubgroupD
 				const reason = checkedReason(args.reason);
 				const view = access.view;
 				const record = view.records.get(target.id);
-				if (!record || !heldCapabilities(record, view.tierCapabilities).includes(name)) {
+				if (!record || !heldCapabilities(record, accountGrants(view, target.id)).includes(name)) {
 					return { text: `${describe(target)} doesn't have ${name}. Nothing changed.` };
 				}
 				const result = await access.apply(
@@ -153,7 +154,10 @@ export function createCapabilitySubgroup(deps: CapabilityCommandDeps): SubgroupD
 									? [
 											{
 												name: "Note",
-												value: `Their ${result.after.tier} level gives it, so it's revoked for them alone and stays revoked if their level changes. Everyone else at the level keeps it. Granting it to them gives it back.`,
+												value:
+													view.discord.get(target.id) === "admin"
+														? "This overrides admin inheritance. Grant it again to lift the revocation."
+														: `Their ${result.after.tier} level gives it, so it's revoked for them alone and stays revoked if their level changes. Everyone else at the level keeps it. Granting it to them gives it back.`,
 											},
 										]
 									: []),
@@ -256,13 +260,13 @@ export function createCapabilitySubgroup(deps: CapabilityCommandDeps): SubgroupD
 				if (!target) {
 					const view = access.view;
 					// Count people once, even when several accounts share the same record.
-					const people = [...new Set(view.records.values())].map((record) => ({
-						tier: highestTier(
-							record.ids.map((ref) => view.discord.get(splitRef(ref).userId) ?? "guest"),
-						),
-						held: heldCapabilities(record, view.tierCapabilities),
-						record,
-					}));
+					const people = [...new Set(view.records.values())].map((record) => {
+						const ids = record.ids.map((ref) => splitRef(ref).userId);
+						const tier = highestTier(ids.map((id) => view.discord.get(id) ?? "guest"));
+						const adminId = ids.find((id) => view.discord.get(id) === "admin");
+						const grants = adminId ? accountGrants(view, adminId) : view.tierCapabilities;
+						return { tier, held: heldCapabilities(record, grants), record };
+					});
 					const lines = capabilities
 						.all()
 						.filter((c) => !c.dormant)
@@ -313,7 +317,8 @@ export function createCapabilitySubgroup(deps: CapabilityCommandDeps): SubgroupD
 				const revoked = record?.revoked ?? [];
 				const held = (record?.capabilities ?? []).filter((name) => !revoked.includes(name));
 				const level = record?.tier ?? "guest";
-				const fromLevel = tierGrantsFor(view.tierCapabilities, level).filter(
+				const grants = accountGrants(view, target.id);
+				const fromLevel = tierGrantsFor(grants, level).filter(
 					(name) => !held.includes(name) && !revoked.includes(name),
 				);
 				const lines = [...held, ...fromLevel].map((name) => {
@@ -332,7 +337,11 @@ export function createCapabilitySubgroup(deps: CapabilityCommandDeps): SubgroupD
 							: undefined;
 					return [
 						label(name),
-						source ? `(from the ${source} level)` : "",
+						grants.automatic?.includes(name)
+							? "(inherited as admin)"
+							: source
+								? `(from the ${source} level)`
+								: "",
 						why ? `(inactive, ${why})` : "",
 					]
 						.filter(Boolean)

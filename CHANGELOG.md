@@ -15,7 +15,8 @@ Until 1.0.0, releases stay on 0.x: `Added` bumps minor, `Fixed`/`Changed` (and t
 
 ### Changed
 
-- Friends with `schedule-posts` can schedule messages and polls. Check existing friend grants before release. Switch control needs membership. `ha-admin` requires an individual grant and admin status.
+- Friends with `schedule-posts` can schedule messages and polls. Check existing friend grants before release. Switch control needs membership.
+- Pixel admins automatically inherit all active capabilities, including door access and `ha-admin`. Personal revocations and restrictions still apply.
 - `/whoami` shows commands, active grants and restrictions. **Access & permissions** shows who can use grants. Choose specific capabilities instead of granting everything.
 - Everyone can suggest places and vote in `/im-hungry`. Friends and members can add links and use `/food`. Both work without grants. Sentry counts new places, wishlist items and stock reports.
 

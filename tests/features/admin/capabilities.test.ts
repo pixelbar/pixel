@@ -79,6 +79,10 @@ function setup(registry = REGISTRY, ops = nodeFileOps) {
 		logger: logger(),
 		reporter,
 		ops,
+		adminCapabilities: registry
+			.all()
+			.filter((c) => !c.dormant)
+			.map((c) => c.name),
 		notify: {
 			notify: async (userId, before, after) => {
 				notified.push({ userId, before, after });
@@ -249,11 +253,20 @@ describe("grant", () => {
 		]);
 	});
 
-	it("lets an admin grant themselves a capability, audited like any other", async () => {
-		const { dispatcher, store } = setup();
-		const result = await run(dispatcher, "grant", { capability: "front-door" }, human(IDS.admin));
-		expect(result.reply.embeds?.[0]?.title).toBe("Capability granted");
-		expect(store.view.records.get(IDS.admin)?.capabilities).toEqual(["front-door"]);
+	it("audits and notifies only for changes to inherited admin grants", async () => {
+		const { dispatcher, store, notified } = setup();
+		const change = (op: "grant" | "revoke") =>
+			run(dispatcher, op, { capability: "front-door" }, human(IDS.admin));
+		expect((await change("grant")).reply.text).toContain("already has");
+		expect(events("access.changed")).toHaveLength(0);
+		await change("revoke");
+		expect(store.view.records.get(IDS.admin)?.revoked).toEqual(["front-door"]);
+		await change("grant");
+		expect(store.view.records.get(IDS.admin)).toMatchObject({ capabilities: [], revoked: [] });
+		expect(notified).toEqual([
+			{ userId: IDS.admin, before: ["front-door", "workshop"], after: ["workshop"] },
+			{ userId: IDS.admin, before: ["workshop"], after: ["front-door", "workshop"] },
+		]);
 		expect(store.view.discord.get(IDS.admin)).toBe("admin");
 		expect(events("access.changed")[0]?.obj).toMatchObject({
 			user: `discord:${IDS.admin}`,
@@ -390,7 +403,7 @@ describe("list", () => {
 		const result = await run(dispatcher, "list", {});
 		expect(result.reply.embeds?.[0]?.title).toBe("Access & permissions");
 		expect(result.reply.embeds?.[0]?.description).toBe(
-			"**front-door** · 0 active\nOpen the front door\n**workshop** · 1 active\nUse the workshop",
+			"**front-door** · 1 active\nOpen the front door\n**workshop** · 2 active\nUse the workshop",
 		);
 	});
 

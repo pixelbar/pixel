@@ -26,7 +26,7 @@ Tiers are ordered: a higher tier includes everything a lower tier can do.
 
 `friend` and `member` are both **paid** memberships. Being in the Discord server, or being known to the bot, makes you a `guest` and nothing more.
 
-`admin` lives in a separate file, so changes to it are easy to see and review on their own. Admin status satisfies tier checks. It grants no capabilities and bypasses no restrictions.
+`admin` lives in a separate file, so changes to it are easy to see and review on their own. Each listed ID inherits every active capability. Explicit revocations and restrictions still apply.
 
 Each command states its tier, for example `access: { minTier: "member" }`. `/help` only lists commands the caller can use.
 
@@ -64,7 +64,7 @@ members:
 - Paths: `PIXEL_ADMINS_FILE` and `PIXEL_MEMBERS_FILE`, defaulting to `config/admins.yaml` and `config/members.yaml`.
 - **The real files are gitignored**, because they link Discord accounts to membership, which is personal data. The repo contains `config/admins.example.yaml` and `config/members.example.yaml`.
 - **Both files identify people the same way:** each entry is one person, with `ids`, a list of `"<platform>:<user id>"` (the same form as `actorRef` and the logs). One person can have several, for example one per platform, so people on other platforms can be told apart and linked once they exist (#16). An id may appear in only one entry per file. Only `discord:` is accepted for now.
-- **Admins are members too.** `admins.yaml` only says who is an admin. An admin entry's ids must all belong to one members entry, and only the ids listed there are admin: a second account in the same members entry keeps the person's membership level but isn't an admin. Each admin must also have an entry in `members.yaml`, which holds their membership level, capabilities and note. Pixel refuses to start if one is missing. An admin's effective tier is `admin` (which includes everything below it), and their entry's capabilities still apply. `/admin` → People → **Change level…** refuses admins, but `/admin` → People → **Grant capabilities…** works on them.
+- **Admin status is per ID.** Each entry in `admins.yaml` must match one record in `members.yaml`. Only the listed IDs inherit admin access, even if the record says `guest`. Other IDs on that record keep their membership access. Removing an ID from the admin list and reloading drops its automatic grants. Its personal and membership grants still apply.
 - **Moving from the old formats:** in both files, replace `discordId: "<id>"` with `ids: ["discord:<id>"]`, and drop the `name` from `admins.yaml` (it becomes the `note` of the admin's members entry). Add a members entry for each admin if they don't have one (`tier: member` is fine). Pixel refuses the old formats and says which entry is wrong, without echoing the ID.
 - **`members.yaml` is bot-managed.** Admin commands change it, so it needs a **writable, persistent, snapshotted volume**, not a read-only mount. `admins.yaml` stays hand-edited (read-only is fine) and no command can touch it.
 - `tier: guest` keeps the entry and its capabilities for someone who was demoted. They are treated as unlisted: no tier, not counted, and every tier-gated command refuses them.
@@ -144,16 +144,16 @@ flowchart TD
 
 ### Capabilities
 
-Use [the tier and grant table](guide/tiers.md) when choosing access. Every command and action needs an explicit tier. Add a capability only when someone needs extra trust. Keep its grant menu and dispatcher floor in step in `src/features/capabilities.ts`.
+Use [the capability matrix](guide/tiers.md#capability-matrix) when choosing access. Every command and action needs an explicit tier. Add a capability only when someone needs extra trust. Keep its grant menu and dispatcher floor in step in `src/features/capabilities.ts`.
 
 | Question | Rule |
 | --- | --- |
-| Where does a grant come from? | A person or a level in `members.yaml`. Friend grants also reach members. Admins inherit from the membership in their record. |
+| Where does a grant come from? | A person or a level in `members.yaml`. Friend grants also reach members. Admin IDs also inherit all active registry entries, including new ones. |
 | Can a guest use a grant? | No. Stored grants become inactive at guest. |
 | Can one person lose a level grant? | Yes. Their `revoked` list wins over all grants. A deliberate personal grant lifts that revocation. |
 | Can a role grant access? | Role sync can change membership, so protect mapped roles. Pixel never reads a role while checking a command. |
 | Can a grant override a restriction or tier? | No. Recheck each click and submission. For schedules, recheck at post time too. |
-| Can a whole tier get `ha-admin`? | No. Only an individual grant on an admin account works. |
+| Who gets `ha-admin`? | Only IDs in `admins.yaml`. Pixel ignores old membership-level grants. |
 
 **Access & permissions** counts each person once. **People** shows inherited and inactive grants. Personal changes to held capabilities send a DM after the audited write. Level edits send none. Unknown names are ignored and reported on load or reload.
 
@@ -166,11 +166,10 @@ Controlling a device in Home Assistant (HA) is decided with capabilities, never 
 | | Needs |
 | --- | --- |
 | **See a device and read its status** | Its tier floor (`minTier`, `member` unless the file says `friend` or `admin`). No capability. |
-| **Act on a device** (run an action) | Meet the device and control floors, hold the kind grant or individual admin override, and use an allowed action. |
+| **Act on a device** (run an action) | Meet the device and control floors, hold the kind grant or inherited `ha-admin`, and use an allowed action. |
 
-Switch control requires membership even when the device is visible to friends. The Home Assistant capabilities are `ha-admin` (individual admin grant only) and one per kind that can be controlled: `ha-lights`, `ha-switches` and `ha-doors`. A kind brings its own capability, so a new kind needs no change here. Sensors only report, so they have none. `schedule-posts` is separate: it lets a member schedule messages and native Discord polls (`/schedule`); see "Scheduled posts" in `architecture.md`. A schedule is paused if its creator loses that capability or their membership. `spacestate` is separate too: it lets a member set the space open or closed with `/spacestate set` (see "Setting the space state" in `architecture.md`). Nothing else gives it, and an admin without it is refused. `parking` lets a member get a spot at the gate with `/park` and see who's parked (`/parking`); managing the spots is `/admin` → Parking, which needs only the admin tier. `openr` lets a member open the doors listed in `OPENR_DOORS` with `/openr open`; the parking gate is never one of them, and only `/park` opens it, for someone it has just given a spot. Logging Pixel in to OpenR (`/admin` → OpenR) needs only the admin tier. OpenR itself only ever sees Pixel's own account, so it can't tell members apart: Pixel's tiers and capabilities are the whole fence ([ADR 0022](adr/0022-openr-doors.md)). `/admin` → Doors → **Switch door control off…** stops OpenR's doors and the gate too.
+Friends can control eligible lights. Switches and doors need membership. Admins inherit `ha-admin` and every kind grant. Revoking a kind such as `ha-doors` blocks that kind even with `ha-admin`. Revoking only `ha-admin` leaves the separate kind grants in place.
 
-- **Only a grant gives one**, to the person or to their level. Not a Discord role and not being a Pixel admin: an admin without the capability is refused, and grants it to themselves (audited) if they want it. Giving `ha-doors` or `ha-admin` to a level gives it to everyone at that level (and above).
 - **Guests never pass**, even holding `ha-admin`, because the device's tier floor is never guest. A demotion takes effect at once.
 - **A capability is narrow.** `ha-lights` doesn't reach a switch or a door, and `ha-admin` can't do what the devices file doesn't allow for that device.
 - **A refusal reveals nothing.** The person gets one message (`HOME_DENIED`) whether the device doesn't exist, they lack the tier or they lack the capability, so it never confirms a device is there, what kind it is or what they'd need. The log has the real reason (`tier`, `capability` or `action`) and who asked.

@@ -1,5 +1,10 @@
 import { TIER_LABELS, type Tier } from "../../core/access.ts";
-import { type CapabilityRegistry, eligible, heldCapabilities } from "../../core/capabilities.ts";
+import {
+	accountGrants,
+	type CapabilityRegistry,
+	eligible,
+	heldCapabilities,
+} from "../../core/capabilities.ts";
 import type { ResolvedUser, SubcommandDefinition, SubgroupDefinition } from "../../core/command.ts";
 import { UserFacingError } from "../../core/errors.ts";
 import { escapeMarkdown, inlineCode } from "../../core/format.ts";
@@ -160,7 +165,7 @@ export function createLevelSubgroup(
 				const view = access.view;
 				const record = view.records.get(target.id);
 				const tier: Tier = view.discord.get(target.id) ?? "guest";
-				const held = record ? heldCapabilities(record, view.tierCapabilities) : [];
+				const held = record ? heldCapabilities(record, accountGrants(view, target.id)) : [];
 				const rolesField = inspectionField(
 					await roles.inspect(target.id),
 					wantedFor(view, target.id),

@@ -46,6 +46,7 @@ const access: AccessStore = {
 	view: {
 		discord: new Map(),
 		records: new Map(),
+		adminCapabilities: [],
 		tierCapabilities: { friend: [], member: [] },
 		counts,
 		warnings: [],

@@ -42,6 +42,7 @@ function viewOf(entries: Entry[]): AccessView {
 	return {
 		discord,
 		records,
+		adminCapabilities: [],
 		tierCapabilities: { member: [], friend: [] },
 		counts: { admins: 0, members: 0, friends: 0 },
 		warnings: [],

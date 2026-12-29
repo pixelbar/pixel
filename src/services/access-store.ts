@@ -14,6 +14,8 @@ import { dirname } from "node:path";
 import { isMap, isSeq, parseDocument, type Scalar, type YAMLMap, type YAMLSeq } from "yaml";
 import { actorLogFields, actorRef, type PlatformActor, splitRef } from "../core/access.ts";
 import {
+	type AccountGrants,
+	accountGrants,
 	CAPABILITY_NAME,
 	heldCapabilities,
 	withGrantedCapabilities,
@@ -32,7 +34,6 @@ import type {
 	ReloadResult,
 	TierCapabilityChange,
 	TierCapabilityResult,
-	TierGrants,
 } from "../core/ports/access-store.ts";
 import { MAX_REASON_LENGTH } from "../core/ports/access-store.ts";
 import type { ErrorReporter } from "../core/ports/error-reporter.ts";
@@ -117,6 +118,7 @@ export const nodeFileOps: FileOps = {
 
 export type FileAccessStoreDeps = {
 	paths: AccessConfigPaths;
+	adminCapabilities?: readonly string[];
 	logger: Logger;
 	reporter: ErrorReporter;
 	ops?: FileOps;
@@ -152,7 +154,7 @@ export class FileAccessStore implements AccessStore {
 
 	/** Loads both files. Throws `AccessConfigError` on any problem, so startup fails closed. */
 	static open(deps: FileAccessStoreDeps): FileAccessStore {
-		return new FileAccessStore(deps, loadAccessFiles(deps.paths));
+		return new FileAccessStore(deps, loadAccessFiles(deps.paths, deps.adminCapabilities));
 	}
 
 	get view(): AccessView {
@@ -164,7 +166,7 @@ export class FileAccessStore implements AccessStore {
 		if (change.kind === "set-capabilities" && result.before !== result.after) {
 			// What they actually hold, so a grant their level already gave, or a revocation of
 			// something they never had, sends nothing.
-			const grants = this.#view.tierCapabilities;
+			const grants = accountGrants(this.#view, change.id);
 			try {
 				await this.#notify?.notify(
 					change.id,
@@ -197,7 +199,7 @@ export class FileAccessStore implements AccessStore {
 	async reload(by: PlatformActor): Promise<ReloadResult> {
 		let loaded: ReturnType<typeof loadAccessFiles>;
 		try {
-			loaded = loadAccessFiles(this.#paths);
+			loaded = loadAccessFiles(this.#paths, this.#view.adminCapabilities);
 			checkPendingRoles(
 				new Set(this.#view.records.values()),
 				new Set(loaded.view.records.values()),
@@ -320,7 +322,7 @@ export class FileAccessStore implements AccessStore {
 		}
 		const capabilityWrite =
 			change.kind === "set-capabilities" && before
-				? resolveCapabilityWrite(change, before, parsed.tiers)
+				? resolveCapabilityWrite(change, before, accountGrants(this.#view, change.id, parsed.tiers))
 				: undefined;
 		if (
 			before &&
@@ -392,7 +394,12 @@ export class FileAccessStore implements AccessStore {
 		const nextFile = parseMembers(next, file);
 		// Build the new view before writing, so a failing cross-file check can't leave the file
 		// changed while the view and the audit record are not.
-		const nextView = buildAccessConfig(this.#admins, nextFile, this.#paths);
+		const nextView = buildAccessConfig(
+			this.#admins,
+			nextFile,
+			this.#paths,
+			this.#view.adminCapabilities,
+		);
 
 		this.#writeFile(file, raw, next);
 		this.#view = nextView;
@@ -558,7 +565,7 @@ function validateChange(change: AccessChange): void {
 function resolveCapabilityWrite(
 	change: Extract<AccessChange, { kind: "set-capabilities" }>,
 	before: MemberRecord,
-	grants: TierGrants,
+	grants: AccountGrants,
 ): { capabilities: readonly string[]; revoked: readonly string[] | undefined } {
 	if (change.grant !== undefined) {
 		return withGrantedCapabilities(before, change.grant, grants);

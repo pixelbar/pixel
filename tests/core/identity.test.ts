@@ -48,6 +48,20 @@ describe("IdentityService capabilities", () => {
 		expect((await identity.resolve(actor())).capabilities).toEqual(["door", "workshop"]);
 	});
 
+	it("preserves explicit denials for device checks and across grant sources", async () => {
+		const identity = new IdentityService(
+			[source("admin")],
+			[
+				grants("ha-admin", "ha-doors", "openr"),
+				{ ...grants(), revokedFor: () => ["ha-doors", "openr"] },
+			],
+		);
+		expect(await identity.resolve(actor())).toMatchObject({
+			capabilities: ["ha-admin"],
+			revoked: ["ha-doors", "openr"],
+		});
+	});
+
 	it("gives a guest none, whatever a source says", async () => {
 		const identity = new IdentityService([source(null)], [grants("door")]);
 		const p = await identity.resolve(actor());

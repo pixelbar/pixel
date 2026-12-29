@@ -9,11 +9,10 @@ import type { HomeKind, KindCapability } from "./home-kinds/kind.ts";
  * - **Reading** a device needs only its tier floor (`minTier`, member unless the
  *   devices file says otherwise).
  * - **Acting** also needs the kind’s control floor and grant, or an admin with
- *   a personal `ha-admin` grant. The device must allow the action either way.
+ *   an inherited `ha-admin` grant. The device must allow the action either way.
  *
- * A capability comes only from a grant, to the person or to their membership level:
- * never from being a Pixel admin or a Discord role. A guest never passes. This builds on `checkAccess`, so the tier and
- * capability semantics are the same as for any command.
+ * Admin IDs inherit all active capabilities. A kind-specific revocation still wins.
+ * Guests never pass the device floor.
  */
 
 /** Lets someone control any device on the allow-list, whatever its kind. */
@@ -76,6 +75,8 @@ export function canActOnDevice(
 		return { allowed: false, reason: "tier" };
 	}
 	const kind = device.kind.capability;
+	if (kind && principal.revoked?.includes(kind.name))
+		return { allowed: false, reason: "capability" };
 	const holds =
 		checkAccess({ minTier: "admin", capability: HA_ADMIN }, principal).allowed ||
 		(kind &&
