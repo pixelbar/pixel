@@ -11,28 +11,21 @@ Each row adds to the one above it. Friend and member are paid memberships.
 | <PxTierBadge tier="guest" /> | Everyone in Discord can suggest places, vote, use Fishbot, send feedback and look things up. |
 | <PxTierBadge tier="friend" /> | Add links to places, use the food wishlist and see devices shared with friends. |
 | <PxTierBadge tier="member" /> | See member devices and become eligible for parking and door access. |
-| <PxTierBadge tier="admin" /> | Manage Pixel, moderate lists and change access. |
+| <PxTierBadge tier="admin" /> | Manage Pixel, moderate lists and inherit every active capability. |
 
-## What needs a grant
+## Capability matrix {#capability-matrix}
 
-A capability is an extra permission. An admin can grant it to one person or a whole level. A friend grant reaches members too.
+**Yes** means it’s included. **Grant** means an admin needs to give it to you or your tier. A dash means it’s unavailable. Friend grants also reach members.
 
-| From | Capability | Lets you |
-| --- | --- | --- |
-| Friend | `schedule-posts` | [Schedule posts](/commands#scheduled-posts) in channels where you can post |
-| Friend | `doorbell` | Answer a call when you’re going to the door |
-| Friend | `ha-lights` | Switch lights |
-| Member | `ha-switches` | Control switches and sockets |
-| Member | `ha-doors` | Lock or unlock a door |
-| Member | `openr` | Open a building door |
-| Member | `parking` | [Book a spot](/commands#parking) and use the gate |
-| Admin | `ha-admin` | Control all listed devices. Individual grant only |
+<PxAccessMatrix />
 
-Each [Home Assistant device](/commands#home-assistant) still has its own minimum tier and allowed actions.
+Each [Home Assistant device](/commands#home-assistant) still has its own minimum tier and allowed actions. The gate needs a parking booking. You can [schedule posts](/commands#scheduled-posts) only where you can post yourself.
 
 ## Why a command might be missing
 
-An admin can restrict one feature for a while or until they lift it. Your other access stays the same.
+Admins can restrict `/im-hungry`, `/food`, `/fishbot`, `/feedback` or attendance voting for one person. Restrictions last a day, a week, 30 days or until lifted.
+
+A personal revocation takes priority over an inherited grant, even for admins.
 
 <PxPanel
  command="/whoami"

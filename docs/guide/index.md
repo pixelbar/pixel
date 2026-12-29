@@ -29,7 +29,7 @@ Every command says how it replies.
 
 What you can do depends on your tier: <PxTierBadge tier="guest" />, <PxTierBadge tier="friend" />, <PxTierBadge tier="member" /> or <PxTierBadge tier="admin" />. Being in the Discord server makes you a guest. Friend and member are the paid memberships. Some commands also need a capability, which an admin grants to a person or a membership level.
 
-Run `/whoami` to check your tier, commands, capabilities and restrictions. [Tiers and capabilities](./tiers) explains the rest.
+Run `/whoami` to check your tier, commands, capabilities and restrictions. [Compare access by tier](./tiers#capability-matrix).
 
 ::: tip Want to become a member?
 Run `/info topic:membership` in Discord, or read about it on [pixelbar.nl](https://pixelbar.nl).

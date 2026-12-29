@@ -133,7 +133,7 @@ Lights, switches and doors in the space. You only ever see the devices you're al
 
 <PxCommand :level="4" sig="/ha [device:]" tier="friend" reply="private" autocomplete :caps="['ha-lights', 'ha-switches', 'ha-doors', 'ha-admin']" :options="{ '[device:]': 'Go straight to one device. Only the ones you may see are offered. Leave it out to choose from the list.' }">
 
-Opens the Home Assistant devices you may see, with their state. Friends with a grant can control lights. Switches and doors need membership and a grant. Only individually authorised admins can use `ha-admin`.
+Opens the Home Assistant devices you may see, with their state. Friends with a grant can control lights. Switches and doors need membership and a grant. Pixel admins inherit `ha-admin`. Device rules and personal revocations still apply.
 
 </PxCommand>
 
@@ -337,7 +337,7 @@ One person's level, capabilities and Discord roles. **Look someone up…** asks 
 
 ### Access & permissions {#admin-capabilities}
 
-See the number of people with each active grant and how many restrictions are in effect. **What friends get** and **What members get** show what a level grants, with menus to grant a capability to everyone at that level, or take it back. What friends get, members get too. A level change DMs nobody.
+[Compare access by tier](/guide/tiers#capability-matrix). Admins inherit every active capability. See the number of people with each active grant and how many restrictions are in effect. **What friends get** and **What members get** show what a level grants, with menus to grant a capability to everyone at that level, or take it back. What friends get, members get too. A level change DMs nobody.
 
 ### Discord roles {#admin-roles}
 
