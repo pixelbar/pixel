@@ -23,16 +23,24 @@ function logs() {
 const make = (logger = silentLogger) => new KindSwitch({ file, logger, switchable: ["door"] });
 
 describe("KindSwitch", () => {
-	it("starts with doors off and lights on when nothing has been saved", () => {
-		const switches = make();
+	it("starts with doors off and lights on when nothing has been saved, and says so", () => {
+		const { logger, warn } = logs();
+		const switches = make(logger);
 		expect(switches.isOn("door")).toBe(false);
 		expect(switches.signal("door").aborted).toBe(true);
 		expect(switches.isOn("light")).toBe(true);
+		expect(warn).toHaveBeenCalledWith(
+			expect.objectContaining({ event: "home.kind_switch_missing", off: ["door"] }),
+			expect.stringContaining("no switch file yet"),
+		);
 	});
 
 	it("switches a kind off and on, saying whether it changed, and leaves logging the change to the caller", () => {
 		const { logger, warn } = logs();
 		const switches = make(logger);
+		// Construction warns once when there is no file yet; set() itself stays quiet.
+		expect(warn).toHaveBeenCalledTimes(1);
+		warn.mockClear();
 		expect(switches.set("door", true, "discord:1")).toEqual({ changed: true, saved: true });
 		const old = switches.signal("door");
 		const light = switches.signal("light");
@@ -130,10 +138,15 @@ describe("KindSwitch", () => {
 		expect(make().isOn("door")).toBe(false);
 	});
 
-	it("starts off if the state file disappears after an enable", () => {
+	it("starts off if the state file disappears after an enable, and says so", () => {
 		make().set("door", true, "discord:1");
 		rmSync(file);
-		expect(make().isOn("door")).toBe(false);
+		const { logger, warn } = logs();
+		expect(make(logger).isOn("door")).toBe(false);
+		expect(warn).toHaveBeenCalledWith(
+			expect.objectContaining({ event: "home.kind_switch_missing" }),
+			expect.any(String),
+		);
 	});
 
 	it("never reports success without a file", () => {

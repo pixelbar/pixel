@@ -9,6 +9,7 @@ import {
 	ACTIONS,
 	createParkingFeature,
 	fitLines,
+	gateFailedLog,
 	gateLine,
 	PARKING_CAPABILITY,
 	TICK_MS,
@@ -63,12 +64,18 @@ function expectFits(reply: Reply) {
 }
 
 function setup(
-	options: { gate?: Gate; spots?: ParkingSpotStore; bookings?: ParkingBookingStore } = {},
+	options: {
+		gate?: Gate;
+		spots?: ParkingSpotStore;
+		bookings?: ParkingBookingStore;
+		logger?: typeof silentLogger;
+	} = {},
 ) {
 	const spots = options.spots ?? new ParkingSpotStore({ logger: silentLogger });
 	const windows = new ParkingWindowStore({ logger: silentLogger });
 	const bookings = options.bookings ?? new ParkingBookingStore({ logger: silentLogger });
 	const gate = options.gate ?? { open: vi.fn(async () => ({ opened: true as const })) };
+	const logger = options.logger ?? silentLogger;
 	const reporter = { captureBackground: vi.fn() };
 	const activity = {
 		record: vi.fn(async (_event: ParkingActivityEvent, _now: Date) => true),
@@ -86,7 +93,7 @@ function setup(
 		notices,
 		activity,
 		timezone: ZONE,
-		logger: silentLogger,
+		logger,
 		reporter,
 		now: () => now,
 	});
@@ -97,7 +104,7 @@ function setup(
 		users: {},
 		channels: {},
 		principal: who,
-		logger: silentLogger,
+		logger,
 		availableCommands: [],
 	});
 
@@ -462,6 +469,29 @@ describe("the gate", () => {
 		);
 		expect(gateLine({ opened: false, reason: "cancelled" })).toContain("before I could send");
 		expect(gateLine({ opened: false, reason: "failed" })).toContain("didn't open");
+	});
+
+	it("logs a message that matches why the gate stayed shut", () => {
+		expect(gateFailedLog("off")).toContain("door control is off");
+		expect(gateFailedLog("cancelled")).toContain("cancelled before send");
+		expect(gateFailedLog("not-connected")).toContain("not connected");
+		expect(gateFailedLog("failed")).toContain("failed");
+		expect(gateFailedLog("unconfirmed")).toContain("not confirmed");
+	});
+
+	it("tells the person door control is off, and keeps the booking", async () => {
+		const gate = { open: vi.fn(async () => ({ opened: false as const, reason: "off" as const })) };
+		const info = vi.fn();
+		const logger = { ...silentLogger, info };
+		logger.child = () => logger;
+		const t = withSpots({ gate, logger });
+		const reply = await t.book("1h");
+		expect(main(reply)).toContain("Opening doors from Pixel is switched off");
+		expect(t.bookings.all()).toHaveLength(1);
+		expect(info).toHaveBeenCalledWith(
+			expect.objectContaining({ event: "parking.gate_failed", reason: "off" }),
+			"parking gate blocked: door control is off",
+		);
 	});
 });
 

@@ -93,7 +93,15 @@ export class KindSwitch {
 		try {
 			source = readFileSync(this.#file, "utf8");
 		} catch (error) {
-			if ((error as NodeJS.ErrnoException).code !== "ENOENT") this.#logUnreadable("unreadable");
+			if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+				// First boot / upgrade with no saved setting: fail closed, and say so.
+				this.#logger.warn(
+					{ event: "home.kind_switch_missing", off: this.#switchable },
+					"no switch file yet, so those kinds are off until an admin switches them on under /admin → Doors",
+				);
+			} else {
+				this.#logUnreadable("unreadable");
+			}
 			return;
 		}
 		try {
