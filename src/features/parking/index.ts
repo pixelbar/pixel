@@ -128,6 +128,22 @@ export function gateLine(result: GateResult): string {
 	return "⚠️ The gate didn't open. Press **Open the gate** to try once more.";
 }
 
+/** Log line for a failed gate open; keep it aligned with `reason`, not only "not confirmed". */
+export function gateFailedLog(reason: Extract<GateResult, { opened: false }>["reason"]): string {
+	switch (reason) {
+		case "off":
+			return "parking gate blocked: door control is off";
+		case "cancelled":
+			return "parking gate request cancelled before send";
+		case "not-connected":
+			return "parking gate not connected";
+		case "failed":
+			return "parking gate opening failed";
+		case "unconfirmed":
+			return "parking gate opening not confirmed";
+	}
+}
+
 /** A spot as shown: its name quoted and in bold, and where it is. */
 const where = (spot: Pick<ParkingSpot, "name" | "description"> | undefined, name: string) =>
 	`${formatSpotName(name)}${spot?.description ? ` (${escapeMarkdown(spot.description)})` : ""}`;
@@ -183,7 +199,7 @@ export function createParkingFeature(deps: ParkingDeps): Feature {
 				...(result.opened ? {} : { reason: result.reason }),
 				...actorLogFields(principal),
 			},
-			result.opened ? "opened the parking gate" : "parking gate opening not confirmed",
+			result.opened ? "opened the parking gate" : gateFailedLog(result.reason),
 		);
 		return gateLine(result);
 	};

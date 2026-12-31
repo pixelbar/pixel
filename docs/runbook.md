@@ -235,9 +235,9 @@ Pixel talks to Home Assistant (HA) with a long-lived token from a **non-admin** 
 
 **Pixel restores the last saved setting after any restart, including a crash.** The setting covers Home Assistant locks, OpenR doors and the parking gate. Read-only status checks and parking bookings still work while control is off.
 
-**On first setup** or if `PIXEL_DATA_DIR/home-switches.state` is missing, invalid or unreadable, door control starts **off**. Upgrades keep a valid existing setting. Older versions could run with no file, so check the panel after upgrading.
+**On first setup** or if `PIXEL_DATA_DIR/home-switches.state` is missing, invalid or unreadable, door control starts **off**. Upgrades keep a valid existing setting. Older versions could run with no file, so check the panel after upgrading (and look for `home.kind_switch_missing` in the logs on first boot after that change).
 
-1. Open `/admin` → **Doors**. If control is unexpectedly off, check the data mount and look for `home.kind_switch_unreadable` in the logs.
+1. Open `/admin` → **Doors**. If control is unexpectedly off, check the data mount and look for `home.kind_switch_missing` (no file yet) or `home.kind_switch_unreadable` (file present but unreadable) in the logs.
 2. Check the environment, device and door lists, access grants and any outstanding incident. Leave control off if you're unsure.
 3. When safe, choose **Switch door control on** and verify **on** in the panel. Pixel saves the change before enabling control.
 
