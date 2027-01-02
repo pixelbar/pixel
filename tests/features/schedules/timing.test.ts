@@ -184,7 +184,7 @@ describe("resolveTiming", () => {
 		expect(result.retimed).toBe(false);
 	});
 
-	it("keeps the week phase when weekly days change (makes #301 impossible)", () => {
+	it("moves the first post to the upcoming Friday when changing a future Saturday (#301)", () => {
 		const schedule = sampleSchedule({
 			start: "2026-10-17T08:00",
 			recurrence: { kind: "weekly", everyWeeks: 1, days: ["sat"] },
@@ -200,10 +200,31 @@ describe("resolveTiming", () => {
 			AMS,
 			messages,
 		);
-		// Same calendar start keeps week alignment; days alone change.
-		expect(formatLocal(result.start)).toBe("2026-10-17T08:00");
+		expect(series(result.start, result.recurrence, NOW, 2)).toEqual([
+			"2026-10-16T08:00",
+			"2026-10-23T08:00",
+		]);
 		expect(result.recurrence).toEqual({ kind: "weekly", everyWeeks: 1, days: ["fri"] });
 		expect(result.retimed).toBe(true);
+	});
+
+	it("allows an earlier selected day of the first active fortnight without changing weeks", () => {
+		const schedule = sampleSchedule({
+			start: "2026-10-24T08:00",
+			recurrence: { kind: "weekly", everyWeeks: 2, days: ["sat"] },
+		});
+		const result = resolveTiming(
+			{ ...timingFieldsFrom(schedule), days: ["sat", "fri"] },
+			schedule,
+			NOW,
+			AMS,
+			messages,
+		);
+		expect(series(result.start, result.recurrence, NOW, 3)).toEqual([
+			"2026-10-23T08:00",
+			"2026-10-24T08:00",
+			"2026-11-06T08:00",
+		]);
 	});
 
 	it("reads a one-off When as a date and time", () => {

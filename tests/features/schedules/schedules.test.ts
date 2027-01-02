@@ -101,6 +101,10 @@ function expectFits(outcome: ActionOutcome | { reply: Reply }) {
 	}
 }
 
+function visibleChannels(...ids: string[]) {
+	return new Map(ids.map((id) => [id, channel({ canMentionEveryone: true }, id).caller]));
+}
+
 function setup(options: { check?: ChannelCheck } = {}) {
 	const store = new ScheduleStore({ logger: silentLogger });
 	const posts = new ChannelPosts();
@@ -110,7 +114,7 @@ function setup(options: { check?: ChannelCheck } = {}) {
 	const attendance = new AttendanceStore({ logger: silentLogger });
 	const clock = { now: NOW };
 	const poster = {
-		visibleChannels: vi.fn(async (_ref: string) => new Set([CHANNEL, OTHER_CHANNEL])),
+		visibleChannels: vi.fn(async (_ref: string) => visibleChannels(CHANNEL, OTHER_CHANNEL)),
 		check: vi.fn(
 			async (_id: string, _post: ChannelPost): Promise<ChannelCheck> =>
 				options.check ?? { ok: true, name: "general" },
@@ -505,8 +509,8 @@ describe("who may schedule", () => {
 describe("the list", () => {
 	it("filters before counting, sorting and paging, including when a page is refreshed", async () => {
 		const { open, store, act, poster } = setup();
-		poster.visibleChannels.mockImplementation(
-			async (ref) => new Set([ref === `discord:${IDS.member}` ? CHANNEL : OTHER_CHANNEL]),
+		poster.visibleChannels.mockImplementation(async (ref) =>
+			visibleChannels(ref === `discord:${IDS.member}` ? CHANNEL : OTHER_CHANNEL),
 		);
 		for (let i = 0; i < PAGE_SIZE; i++) add(store);
 		const before = (await open()).reply;
@@ -739,6 +743,52 @@ describe("making a message", () => {
 		// Even if the button is used anyway, nothing is saved.
 		expect(said(replyOf(await click(reply, "Save")).embeds?.[0])).toContain(problem);
 		expect(store.all()).toEqual([]);
+	});
+
+	it.each(["visibility", "bot"])(
+		"delivers a one-off that becomes due during the %s check on Save",
+		async (step) => {
+			const ctx = setup();
+			const draft = replyOf(await ctx.draftMessage({ when: "10:01" }));
+			ctx.clock.now = new Date("2026-10-12T08:00:59.900Z");
+			const advance = () => {
+				ctx.clock.now = new Date("2026-10-12T08:01:00.100Z");
+			};
+			if (step === "visibility") {
+				ctx.poster.visibleChannels.mockImplementationOnce(async () => {
+					advance();
+					return visibleChannels(CHANNEL);
+				});
+			} else {
+				ctx.poster.check.mockImplementationOnce(async () => {
+					advance();
+					return { ok: true, name: "general" };
+				});
+			}
+			const saved = replyOf(await ctx.click(draft, "Save"));
+			expect(said(saved.embeds?.[0])).not.toContain("nothing left");
+			expect(ctx.store.all()[0]?.start).toBe("2026-10-12T10:01");
+			expect(ctx.store.all()[0]?.lastRunAt).toBeNull();
+			await ctx.tick();
+			await ctx.tick();
+			expect(ctx.posted).toHaveLength(1);
+			expect(ctx.store.all()).toEqual([]);
+		},
+	);
+
+	it("does not deliver a historical monthly anchor as a missed post", async () => {
+		const ctx = setup();
+		ctx.clock.now = new Date("2027-02-10T11:00:00Z");
+		await ctx.message({ repeat: "monthly", when: "31", time: "09:00" });
+		expect(ctx.store.all()[0]).toMatchObject({
+			start: "2027-01-31T09:00",
+			lastRunAt: ctx.clock.now.toISOString(),
+		});
+		await ctx.tick();
+		expect(ctx.store.all()[0]?.lastOutcome).toBeUndefined();
+		ctx.clock.now = new Date("2027-02-28T08:00:00Z");
+		await ctx.tick();
+		expect(ctx.posted).toHaveLength(1);
 	});
 
 	it("says why Pixel itself can't post there", async () => {
@@ -1171,7 +1221,7 @@ describe("poll reminders", () => {
 		);
 		const draft = replyOf(await ctx.click(replyOf(await ctx.panel(id)), "Edit"));
 		expect(labels(await ctx.pollOptions(draft))).toContain("Reminders: daily at 18:00");
-		// Unchanged, so the person isn't checked again; Pixel still is.
+		// Even an unchanged destination is checked against the current permissions.
 		await ctx.click(draft, "Save");
 		expect(ctx.store.get(id)?.reminder).toEqual({
 			channelId: OTHER_CHANNEL,
@@ -1237,8 +1287,117 @@ describe("attendance polls", () => {
 			start: "2026-10-19T09:00",
 			recurrence: { kind: "weekly", everyWeeks: 1, days: ["mon"] },
 			reminder: { at: "12:00" },
-			results: { statusAt: "17:00" },
+			results: { statusAt: "16:00" },
 			post: { kind: "attendance", closeAt: { weekday: "wed", time: "17:00" } },
+		});
+	});
+
+	it("keeps timing, closing and destination overrides when the channel is picked last", async () => {
+		const ctx = setup();
+		let draft = replyOf(await ctx.click(await ctx.openDraft("attendance"), "Weeknight"));
+		draft = await ctx.setWeeklyTiming(draft, { days: ["tue"], time: "10:15" });
+		let options = await ctx.pollOptions(draft);
+		options = replyOf(await ctx.click(options, "Which day does it close?", ["thu"]));
+		const reminder = formOf(await ctx.click(options, "Reminders"));
+		options = replyOf(await ctx.submit(reminder, { "remind-at": "13:45" }));
+		const results = await resultsOf(ctx, options);
+		options = replyOf(
+			await setResults(
+				ctx,
+				results,
+				{
+					"status-at": "14:00",
+					"closed-text": "All done",
+				},
+				channel({}, OTHER_CHANNEL),
+			),
+		);
+		draft = await ctx.setChannel(await ctx.backToDraft(options));
+		await ctx.click(draft, "Save");
+		expect(ctx.store.all()[0]).toMatchObject({
+			start: "2026-10-13T10:15",
+			recurrence: { days: ["tue"] },
+			post: { closeAt: { weekday: "thu", time: "17:00" } },
+			reminder: { channelId: CHANNEL, at: "13:45" },
+			results: { channelId: OTHER_CHANNEL, statusAt: "14:00", closedText: "All done" },
+		});
+	});
+
+	it("keeps cleared preset options off when choosing a channel later", async () => {
+		const ctx = setup();
+		const draft = replyOf(await ctx.click(await ctx.openDraft("attendance"), "Weekend"));
+		const reminder = formOf(await ctx.click(await ctx.pollOptions(draft), "Reminders"));
+		let options = replyOf(await ctx.submit(reminder, {}));
+		options = replyOf(await setResults(ctx, await resultsOf(ctx, options), {}));
+		await ctx.click(await ctx.setChannel(await ctx.backToDraft(options)), "Save");
+		const [schedule] = ctx.store.all();
+		expect(schedule).toBeDefined();
+		expect(schedule?.reminder).toBeUndefined();
+		expect(schedule?.results).toBeUndefined();
+	});
+
+	it("keeps preset totals edits and follows the post channel until explicitly overridden", async () => {
+		const ctx = setup();
+		let draft = replyOf(await ctx.click(await ctx.openDraft("attendance"), "Weekend"));
+		const options = replyOf(
+			await setResults(ctx, await resultsOf(ctx, draft), { "status-at": "14:30" }),
+		);
+		draft = await ctx.setChannel(await ctx.backToDraft(options));
+		draft = await ctx.setChannel(draft, channel({}, OTHER_CHANNEL));
+		await ctx.click(draft, "Save");
+		expect(ctx.store.all()[0]).toMatchObject({
+			reminder: { channelId: OTHER_CHANNEL },
+			results: { channelId: OTHER_CHANNEL, statusAt: "14:30" },
+		});
+	});
+
+	it("keeps preset destinations linked when Discord resubmits the prefilled channel", async () => {
+		const ctx = setup();
+		const original = await ctx.setChannel(await ctx.openDraft("attendance"));
+		const draft = replyOf(await ctx.click(original, "Weeknight"));
+		const reminder = formOf(await ctx.click(await ctx.pollOptions(draft), "Reminders"));
+		let options = replyOf(
+			await ctx.act(
+				reminder.submit.action,
+				{ ...reminder.submit.args, "remind-at": "13:45", "remind-in": CHANNEL },
+				{ channels: { "remind-in": channel() } },
+			),
+		);
+		options = replyOf(
+			await setResults(
+				ctx,
+				await resultsOf(ctx, options),
+				{ "closed-text": "All done" },
+				channel(),
+			),
+		);
+		const moved = await ctx.setChannel(await ctx.backToDraft(options), channel({}, OTHER_CHANNEL));
+		await ctx.click(moved, "Save");
+		expect(ctx.store.all()[0]).toMatchObject({
+			reminder: { channelId: OTHER_CHANNEL, at: "13:45" },
+			results: { channelId: OTHER_CHANNEL, closedText: "All done" },
+		});
+	});
+
+	it.each([
+		["Weeknight", "2026-10-19", "2026-10-21"],
+		["Weekend", "2026-10-16", "2026-10-18"],
+	])("posts both interim and closing totals for %s", async (label, postDay, closeDay) => {
+		const ctx = setup();
+		const draft = await ctx.setChannel(await ctx.openDraft("attendance"));
+		await ctx.click(replyOf(await ctx.click(draft, label)), "Save");
+		ctx.clock.now = new Date(`${postDay}T07:00:05Z`);
+		await ctx.tick();
+		expect(ctx.attendance.all()[0]?.results?.statusAt).toBe(`${closeDay}T14:00:00.000Z`);
+		ctx.clock.now = new Date(`${closeDay}T14:00:05Z`);
+		await ctx.tick();
+		expect(ctx.posted).toEqual([{ kind: "message", text: expect.stringContaining("So far") }]);
+		ctx.clock.now = new Date(`${closeDay}T15:00:05Z`);
+		await ctx.tick();
+		expect(ctx.posted).toHaveLength(2);
+		expect(ctx.posted[1]).toMatchObject({
+			kind: "message",
+			text: expect.stringContaining("poll has closed"),
 		});
 	});
 
@@ -1625,7 +1784,7 @@ describe("a schedule's panel", () => {
 		expect(reply.text).toBe("Pizza night tonight!");
 		expect(said(reply.embeds?.[0])).toContain("Made by Sam. Only they can change it.");
 		expect(labels(reply)).toEqual(["← All schedules"]);
-		poster.visibleChannels.mockResolvedValue(new Set());
+		poster.visibleChannels.mockResolvedValue(visibleChannels());
 		const denied = replyOf(await click(list, "Choose a schedule…", [id]));
 		expect(denied.private).toBe(true);
 		expect(said(denied.embeds?.[0])).toContain(SCHEDULE_MESSAGES.scheduleGone);
@@ -1653,7 +1812,7 @@ describe("a schedule's panel", () => {
 					: { results: { ...linked, statusText: "Internal", closedText: "Classified" } }),
 			});
 			expect(JSON.stringify(replyOf(await panel(id, OTHER_MEMBER)))).toContain("Private answer");
-			poster.visibleChannels.mockResolvedValue(new Set([CHANNEL]));
+			poster.visibleChannels.mockResolvedValue(visibleChannels(CHANNEL));
 			expect((await open(OTHER_MEMBER)).reply).toEqual(empty);
 			expect(await panel(id, OTHER_MEMBER)).toEqual(await panel("absent", OTHER_MEMBER));
 			expect(JSON.stringify(replyOf(await panel(id)))).not.toMatch(
@@ -1679,7 +1838,7 @@ describe("a schedule's panel", () => {
 		const { id } = add(store);
 		poster.visibleChannels.mockImplementationOnce(async () => {
 			store.update(id, { channelId: OTHER_CHANNEL });
-			return new Set([CHANNEL]);
+			return visibleChannels(CHANNEL);
 		});
 		expect(await panel(id, OTHER_MEMBER)).toEqual(await panel("absent", OTHER_MEMBER));
 	});
@@ -1772,7 +1931,7 @@ describe("pausing, resuming and deleting", () => {
 			),
 		);
 		const confirm = replyOf(await click(detail, "Delete"));
-		poster.visibleChannels.mockResolvedValue(new Set([OTHER_CHANNEL]));
+		poster.visibleChannels.mockResolvedValue(visibleChannels(OTHER_CHANNEL));
 		const denied = replyOf(await panel(id));
 		expect(labels(denied)).toEqual(["Delete", "← All schedules"]);
 		for (const label of ["Edit", "Pause"])
@@ -1930,6 +2089,27 @@ describe("editing", () => {
 		);
 	});
 
+	it("posts on the upcoming Friday after moving an unrun Saturday schedule (#301)", async () => {
+		const ctx = setup();
+		const { id } = add(ctx.store, {
+			start: "2026-10-17T08:00",
+			recurrence: { kind: "weekly", everyWeeks: 1, days: ["sat"] },
+		});
+		const draft = await ctx.setWeeklyTiming(await editDraft(ctx, id), {
+			days: ["fri"],
+			time: "08:00",
+		});
+		expect(said(draft.embeds?.[0])).toContain("next on **Fri 16 Oct**");
+		const saved = replyOf(await ctx.click(draft, "Save"));
+		expect(said(saved.embeds?.[0])).toContain("next on **Fri 16 Oct**");
+		ctx.clock.now = new Date("2026-10-16T06:00:10Z");
+		await ctx.tick();
+		ctx.clock.now = new Date("2026-10-17T06:00:10Z");
+		await ctx.tick();
+		expect(ctx.posted).toHaveLength(1);
+		expect(ctx.store.get(id)?.lastRunAt).toBe("2026-10-16T06:00:00.000Z");
+	});
+
 	it("keeps a migrated weekly start when timing is left alone", async () => {
 		const ctx = setup();
 		const { id } = add(ctx.store, {
@@ -1998,6 +2178,70 @@ describe("editing", () => {
 			lastRunAt: NOW.toISOString(),
 		});
 	});
+
+	it("rechecks posting rights at Save even when the owner edits only content", async () => {
+		const ctx = setup();
+		const original = add(ctx.store);
+		const draft = await ctx.setContent(await editDraft(ctx, original.id), { text: "Revised" });
+		expect(button(draft, "Save")?.disabled).toBeUndefined();
+		ctx.poster.visibleChannels.mockResolvedValue(
+			new Map([[CHANNEL, channel({ canPost: false }).caller]]),
+		);
+		const refused = replyOf(await ctx.click(draft, "Save"));
+		expect(said(refused.embeds?.[0])).toContain(SCHEDULE_MESSAGES.cantPost);
+		expect(button(refused, "Save")?.disabled).toBe(true);
+		expect(ctx.store.get(original.id)).toEqual(original);
+	});
+
+	it("checks mentions and poll creation in a prefilled channel", async () => {
+		const ctx = setup();
+		ctx.poster.visibleChannels.mockResolvedValue(
+			new Map([[CHANNEL, channel({ canCreatePolls: false, canMentionEveryone: false }).caller]]),
+		);
+		const message = add(ctx.store);
+		const draft = await ctx.setContent(await editDraft(ctx, message.id), { text: "@here Revised" });
+		expect(said(draft.embeds?.[0])).toContain(SCHEDULE_MESSAGES.cantMentionEveryone);
+		expect(button(draft, "Save")?.disabled).toBe(true);
+		const poll = add(ctx.store, {
+			post: {
+				kind: "poll",
+				question: "Ready?",
+				answers: ["Yes", "No"],
+				durationHours: 24,
+				multiple: false,
+			},
+		});
+		const edit = await editDraft(ctx, poll.id);
+		expect(said(edit.embeds?.[0])).toContain(SCHEDULE_MESSAGES.cantPoll);
+		expect(button(edit, "Save")?.disabled).toBe(true);
+	});
+
+	it.each(["reminder", "results"])(
+		"requires current posting rights in an unchanged %s channel",
+		async (kind) => {
+			const ctx = setup();
+			const linked = { channelId: OTHER_CHANNEL, channelName: "events" };
+			const { id } = add(ctx.store, {
+				post: {
+					kind: "attendance",
+					question: "Ready?",
+					answers: [{ label: "Yes", counts: true }],
+					durationHours: 24,
+				},
+				...(kind === "reminder"
+					? { reminder: { ...linked, at: "12:00" } }
+					: { results: { ...linked, statusText: "So far", closedText: "Final" } }),
+			});
+			const visible = visibleChannels(CHANNEL, OTHER_CHANNEL);
+			visible.set(OTHER_CHANNEL, channel({ canPost: false }).caller);
+			ctx.poster.visibleChannels.mockResolvedValue(visible);
+			const edit = await editDraft(ctx, id);
+			expect(said(edit.embeds?.[0])).toContain(
+				kind === "reminder" ? SCHEDULE_MESSAGES.cantRemind : SCHEDULE_MESSAGES.cantPostResults,
+			);
+			expect(button(edit, "Save")?.disabled).toBe(true);
+		},
+	);
 
 	it("checks the channel again, for what the person may do there now", async () => {
 		const ctx = setup();

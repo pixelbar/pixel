@@ -6,8 +6,10 @@ import type { Weekday } from "../../core/recurrence.ts";
 export const REPEATS = ["once", "weekly", "fortnightly", "monthly", "every-2-months"] as const;
 export type Repeat = (typeof REPEATS)[number];
 
-/** Attendance timing presets (#303); values match `ATTENDANCE_PRESETS`. */
-export type AttendancePresetId = "weeknight" | "weekend";
+/** A saved channel has no picker permissions. All channels are rechecked on Save. */
+export type DraftChannel = Pick<ResolvedChannel, "id" | "name"> & {
+	caller?: ResolvedChannel["caller"];
+};
 
 /**
  * A scheduled post being made or changed, before it's saved. Nothing in a draft
@@ -23,8 +25,7 @@ export type Draft = {
 	/** All destinations the prefilled content came from, even after repicking a channel. */
 	sourceChannels?: readonly string[];
 	kind: "message" | "poll" | "attendance";
-	/** As picked on the form, with what the person may do there. */
-	channel?: ResolvedChannel;
+	channel?: DraftChannel;
 	/**
 	 * Timing as answered one question at a time (#303):
 	 * - once: a date and time in `when`
@@ -64,12 +65,12 @@ export type Draft = {
 	/** Unset means the start of the text. */
 	name?: string;
 	/**
-	 * For a poll: a reminder every day while it's open. `at` is as typed. The channel's
-	 * `caller` is set when it was picked on the form; an unchanged one from an edit has none.
+	 * For a poll: a reminder every day while it's open. Presets follow the post
+	 * channel until the user chooses a destination of their own.
 	 */
 	reminder?: {
 		at: string;
-		channel?: { id: string; name: string; caller?: ResolvedChannel["caller"] };
+		channel?: DraftChannel | "post";
 	};
 	/**
 	 * For an attendance poll: where and when the totals are posted. `at` is as typed
@@ -80,14 +81,27 @@ export type Draft = {
 		at: string;
 		statusText: string;
 		closedText: string;
-		channel: { id: string; name: string; caller?: ResolvedChannel["caller"] };
+		channel: DraftChannel | "post";
 	};
-	/**
-	 * Attendance preset chosen before a channel was picked. Finished when the
-	 * channel lands, so reminders and results get a destination.
-	 */
-	pendingPreset?: AttendancePresetId;
 };
+
+export function destination(draft: Draft, channel: DraftChannel | "post" | undefined) {
+	return channel === "post" ? draft.channel : channel;
+}
+
+/** Submitting an unchanged prefilled picker keeps a preset following the poll. */
+export function pickedDestination(
+	draft: Draft,
+	previous: DraftChannel | "post" | undefined,
+	picked: ResolvedChannel | undefined,
+	hasSettings: boolean,
+): DraftChannel | "post" | undefined {
+	if (previous === "post") {
+		if (picked?.caller.canPost && picked.id === draft.channel?.id) return "post";
+		if (!picked && !draft.channel && hasSettings) return "post";
+	}
+	return picked;
+}
 
 /** How long a draft lasts without being touched. */
 const DRAFT_MS = 30 * 60_000;

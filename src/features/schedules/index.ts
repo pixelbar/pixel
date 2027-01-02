@@ -6,19 +6,16 @@ import {
 	type ChannelPost,
 	type ChannelPosts,
 	MAX_ATTENDANCE_ANSWERS,
+	type VisibleChannels,
 } from "../../core/channel-posts.ts";
-import type { CommandOption, ResolvedChannel } from "../../core/command.ts";
+import type { CommandOption } from "../../core/command.ts";
 import { formatMinutes, parseDurationMinutes } from "../../core/duration.ts";
 import { UserFacingError } from "../../core/errors.ts";
 import type { Feature } from "../../core/feature.ts";
 import { escapeMarkdown } from "../../core/format.ts";
 import { type Interpolate, interpolateChannelPost } from "../../core/interpolate.ts";
 import type { Logger } from "../../core/logger.ts";
-import {
-	checkMentionPermissions,
-	detectPostMentions,
-	type MentionPermissions,
-} from "../../core/mentions.ts";
+import { checkMentionPermissions, detectPostMentions } from "../../core/mentions.ts";
 import type { ErrorReporter } from "../../core/ports/error-reporter.ts";
 import {
 	formatLocal,
@@ -70,13 +67,19 @@ import {
 	type ScheduleStore,
 } from "../../services/schedules.ts";
 import { createAttendancePolls, DEFAULT_CLOSED_TEXT, DEFAULT_STATUS_TEXT } from "./attendance.ts";
-import { type Draft, Drafts, REPEATS, type Repeat } from "./drafts.ts";
+import {
+	type Draft,
+	Drafts,
+	destination,
+	pickedDestination,
+	REPEATS,
+	type Repeat,
+} from "./drafts.ts";
 import { checkFilledLength } from "./limits.ts";
 import {
 	ATTENDANCE_PRESETS,
 	type AttendancePreset,
 	applyAttendancePreset,
-	finishPendingPreset,
 	PRESET_LABELS,
 	presetDescription,
 } from "./presets.ts";
@@ -266,8 +269,9 @@ export function createSchedulesFeature(deps: SchedulesDeps): Feature {
 	function timingOf(
 		draft: Draft,
 		schedule: Schedule | undefined,
+		at: Date,
 	): { start: LocalDateTime; recurrence: Recurrence; retimed: boolean } {
-		return resolveTiming(draft, schedule, now(), zone, {
+		return resolveTiming(draft, schedule, at, zone, {
 			badTime: SCHEDULE_MESSAGES.badTime,
 			badClock: SCHEDULE_MESSAGES.badClock,
 			badMonthDay: SCHEDULE_MESSAGES.badMonthDay,
@@ -318,21 +322,29 @@ export function createSchedulesFeature(deps: SchedulesDeps): Feature {
 
 	/** Checks the person and Pixel may make this post in the picked channel. Returns its name. */
 	async function checkChannel(
-		channel: ResolvedChannel | undefined,
+		channel: Draft["channel"],
 		post: ChannelPost,
+		visible: VisibleChannels | undefined,
 	): Promise<{ id: string; name: string }> {
 		if (!channel) throw new UserFacingError(SCHEDULE_MESSAGES.noChannel);
-		if (!channel.caller.canPost) throw new UserFacingError(SCHEDULE_MESSAGES.cantPost);
-		if (post.kind === "poll" && !channel.caller.canCreatePolls) {
+		// The channel picker may be absent on edits or stale by the time Save is
+		// pressed. Require the current snapshot and respect any picker denial.
+		const permissions = visible?.get(channel.id);
+		if (!permissions?.canPost || channel.caller?.canPost === false) {
+			throw new UserFacingError(SCHEDULE_MESSAGES.cantPost);
+		}
+		if (
+			post.kind === "poll" &&
+			(!permissions.canCreatePolls || channel.caller?.canCreatePolls === false)
+		) {
 			throw new UserFacingError(SCHEDULE_MESSAGES.cantPoll);
 		}
-		// Check if the user can use the mentions they've typed
 		const detected = detectPostMentions(post);
-		const permissions: MentionPermissions = {
-			canPost: channel.caller.canPost,
-			canMentionEveryone: channel.caller.canMentionEveryone,
-		};
-		const mentionCheck = checkMentionPermissions(detected, permissions);
+		const mentionCheck = checkMentionPermissions(detected, {
+			canPost: permissions.canPost,
+			canMentionEveryone:
+				permissions.canMentionEveryone && channel.caller?.canMentionEveryone !== false,
+		});
 		if (!mentionCheck.ok && mentionCheck.problem === "cant-mention-everyone") {
 			throw new UserFacingError(SCHEDULE_MESSAGES.cantMentionEveryone);
 		}
@@ -342,16 +354,20 @@ export function createSchedulesFeature(deps: SchedulesDeps): Feature {
 	}
 
 	/** Everything a draft needs before it can be saved. Throws what's wrong. */
-	async function evaluate(draft: Draft): Promise<Ready> {
+	async function evaluate(
+		draft: Draft,
+		visible: VisibleChannels | undefined,
+		at: Date,
+	): Promise<Ready> {
 		const schedule = draft.editing ? deps.store.get(draft.editing) : undefined;
 		if (draft.editing && !schedule) throw new UserFacingError(SCHEDULE_MESSAGES.scheduleGone);
-		const timing = timingOf(draft, schedule);
+		const timing = timingOf(draft, schedule, at);
 		const post = postOf(draft);
-		checkFilledLength(post, timing, zone, now(), deps.interpolator);
-		const channel = await checkChannel(draft.channel, post);
+		checkFilledLength(post, timing, zone, at, deps.interpolator);
+		const channel = await checkChannel(draft.channel, post, visible);
 		const name = draft.name ?? cleanName(post.kind === "message" ? post.text : post.question);
-		const reminder = post.kind !== "message" ? await checkReminder(draft) : undefined;
-		const results = post.kind === "attendance" ? await checkResults(draft) : undefined;
+		const reminder = post.kind !== "message" ? await checkReminder(draft, visible) : undefined;
+		const results = post.kind === "attendance" ? await checkResults(draft, visible) : undefined;
 		return {
 			...timing,
 			post,
@@ -366,13 +382,16 @@ export function createSchedulesFeature(deps: SchedulesDeps): Feature {
 	 * The poll's reminder, if it has one. A channel picked on the form must be one the
 	 * person can post in; Pixel must be able to post the reminder there either way.
 	 */
-	async function checkReminder(draft: Draft): Promise<PollReminder | undefined> {
+	async function checkReminder(
+		draft: Draft,
+		visible: VisibleChannels | undefined,
+	): Promise<PollReminder | undefined> {
 		if (!draft.reminder) return undefined;
 		const time = parseTimeOfDay(draft.reminder.at);
 		if (!time) throw new UserFacingError(SCHEDULE_MESSAGES.badReminderTime(zone));
-		const channel = draft.reminder.channel;
+		const channel = destination(draft, draft.reminder.channel);
 		if (!channel) throw new UserFacingError(SCHEDULE_MESSAGES.noReminderChannel);
-		if (channel.caller && !channel.caller.canPost) {
+		if (!visible?.get(channel.id)?.canPost || channel.caller?.canPost === false) {
 			throw new UserFacingError(SCHEDULE_MESSAGES.cantRemind);
 		}
 		const check = await deps.posts.check(channel.id, {
@@ -387,13 +406,17 @@ export function createSchedulesFeature(deps: SchedulesDeps): Feature {
 	 * An attendance poll's results posts, if it has them. Like a reminder: a channel picked
 	 * on the form must be one the person can post in, and Pixel must be able to post there.
 	 */
-	async function checkResults(draft: Draft): Promise<AttendanceResults | undefined> {
+	async function checkResults(
+		draft: Draft,
+		visible: VisibleChannels | undefined,
+	): Promise<AttendanceResults | undefined> {
 		if (!draft.results) return undefined;
 		const typed = draft.results.at.trim();
 		const time = typed === "" ? undefined : parseTimeOfDay(typed);
 		if (typed !== "" && !time) throw new UserFacingError(SCHEDULE_MESSAGES.badResultsTime(zone));
-		const channel = draft.results.channel;
-		if (channel.caller && !channel.caller.canPost) {
+		const channel = destination(draft, draft.results.channel);
+		if (!channel) throw new UserFacingError(SCHEDULE_MESSAGES.noChannel);
+		if (!visible?.get(channel.id)?.canPost || channel.caller?.canPost === false) {
 			throw new UserFacingError(SCHEDULE_MESSAGES.cantPostResults);
 		}
 		const check = await deps.posts.check(channel.id, {
@@ -423,7 +446,7 @@ export function createSchedulesFeature(deps: SchedulesDeps): Feature {
 		];
 	}
 
-	function canPreview(schedule: Schedule, visible: ReadonlySet<string> | undefined): boolean {
+	function canPreview(schedule: Schedule, visible: VisibleChannels | undefined): boolean {
 		return visible !== undefined && destinations(schedule).every((id) => visible.has(id));
 	}
 
@@ -474,10 +497,17 @@ export function createSchedulesFeature(deps: SchedulesDeps): Feature {
 		});
 	}
 
-	type ScheduleContext = ActionContext & { visible: ReadonlySet<string> | undefined };
+	type ScheduleContext = ActionContext & {
+		requestedAt: Date;
+		visible: VisibleChannels | undefined;
+	};
 
 	async function withVisibility(ctx: ActionContext): Promise<ScheduleContext> {
-		return { ...ctx, visible: await deps.posts.visibleChannels(actorRef(ctx.principal)) };
+		return {
+			...ctx,
+			requestedAt: now(),
+			visible: await deps.posts.visibleChannels(actorRef(ctx.principal)),
+		};
 	}
 
 	function home({ principal, visible }: ScheduleContext, page = 0, notice?: string): Reply {
@@ -561,9 +591,9 @@ export function createSchedulesFeature(deps: SchedulesDeps): Feature {
 		}
 	}
 
-	function detail(schedule: Schedule, principal: Principal, notice?: string): Reply {
+	function detail(schedule: Schedule, principal: Principal, notice?: string, asOf = now()): Reply {
 		const mine = owns(schedule, principal);
-		const next = nextRun(schedule, zone, now());
+		const next = nextRun(schedule, zone, asOf);
 		const start = parseLocal(schedule.start) as LocalDateTime;
 		const lead = scheduleSummaryLine({
 			channelName: schedule.channelName,
@@ -580,8 +610,8 @@ export function createSchedulesFeature(deps: SchedulesDeps): Feature {
 				? undefined
 				: "It has nothing left to post.";
 		const outcome = describeOutcome(schedule, zone);
-		const at = next ?? now();
-		const post = filledPost(schedule, deps.interpolator, zone, now());
+		const at = next ?? asOf;
+		const post = filledPost(schedule, deps.interpolator, zone, asOf);
 		// Title uses the same fill as the body so "{{date}}" in an auto-name doesn't look
 		// like a different message from the preview above (#242).
 		const titleName = deps.interpolator.interpolate(schedule.name, at);
@@ -598,7 +628,7 @@ export function createSchedulesFeature(deps: SchedulesDeps): Feature {
 				? "Above is what it will post next time, with dates filled in. Pings don't fire here."
 				: "Below is the poll it will post next time, with dates filled in.",
 		].join("\n");
-		const times = schedule.paused ? [] : upcoming(schedule, zone, now(), 3);
+		const times = schedule.paused ? [] : upcoming(schedule, zone, asOf, 3);
 		const summary: Embed = {
 			title: `${icon(post)} ${escapeMarkdown(titleName)}`,
 			description,
@@ -711,11 +741,16 @@ export function createSchedulesFeature(deps: SchedulesDeps): Feature {
 		};
 	}
 
-	async function draftPanel(draft: Draft, notice?: string): Promise<Reply> {
+	async function draftPanel(
+		draft: Draft,
+		visible?: VisibleChannels,
+		notice?: string,
+	): Promise<Reply> {
+		const at = now();
 		let ready: Ready | undefined;
 		let problem: string | undefined;
 		try {
-			ready = await evaluate(draft);
+			ready = await evaluate(draft, visible, at);
 		} catch (error) {
 			if (!(error instanceof UserFacingError)) throw error;
 			problem = error.message;
@@ -724,7 +759,7 @@ export function createSchedulesFeature(deps: SchedulesDeps): Feature {
 		const saveLabel = "Save";
 		const what = WHAT[draft.kind];
 		const lines: string[] = [];
-		let occurrence = now();
+		let occurrence = at;
 		let preview: ChannelPost | undefined;
 		let previousSummary: string | undefined;
 		if (editing && draft.savedStart) {
@@ -735,14 +770,14 @@ export function createSchedulesFeature(deps: SchedulesDeps): Feature {
 					channelName: schedule.channelName,
 					start: saved,
 					recurrence: schedule.recurrence,
-					next: nextRun(schedule, zone, now()),
+					next: nextRun(schedule, zone, at),
 					zone,
 				});
 			}
 		}
 		if (ready) {
-			const first = nextOccurrence(ready.start, ready.recurrence, zone, now()) as Date;
-			occurrence = editing && !ready.retimed ? nextRunOf(draft, first) : first;
+			const first = nextOccurrence(ready.start, ready.recurrence, zone, at) as Date;
+			occurrence = editing && !ready.retimed ? nextRunOf(draft, first, at) : first;
 			preview = interpolateChannelPost(ready.post, (text) =>
 				deps.interpolator.interpolate(text, occurrence),
 			);
@@ -777,10 +812,10 @@ export function createSchedulesFeature(deps: SchedulesDeps): Feature {
 			try {
 				const schedule = draft.editing ? deps.store.get(draft.editing) : undefined;
 				if (!(draft.editing && !schedule)) {
-					const timing = timingOf(draft, schedule);
-					const first = nextOccurrence(timing.start, timing.recurrence, zone, now());
+					const timing = timingOf(draft, schedule, at);
+					const first = nextOccurrence(timing.start, timing.recurrence, zone, at);
 					if (first) {
-						occurrence = editing && !timing.retimed ? nextRunOf(draft, first) : first;
+						occurrence = editing && !timing.retimed ? nextRunOf(draft, first, at) : first;
 					}
 				}
 			} catch {
@@ -828,12 +863,10 @@ export function createSchedulesFeature(deps: SchedulesDeps): Feature {
 								value: ready?.reminder
 									? describeReminder(ready.reminder, zone)
 									: draft.reminder
-										? draft.reminder.channel
+										? destination(draft, draft.reminder.channel)
 											? `Daily at ${reminderClock(draft.reminder.at)} (check channel)`
 											: `Daily at ${reminderClock(draft.reminder.at)} — pick a channel`
-										: draft.pendingPreset
-											? "From preset once a channel is set"
-											: "None",
+										: "None",
 							},
 						]
 					: []),
@@ -844,10 +877,10 @@ export function createSchedulesFeature(deps: SchedulesDeps): Feature {
 								value: ready
 									? describeResults(ready.results, zone)
 									: draft.results
-										? "Not set up yet: see above"
-										: draft.pendingPreset
-											? "From preset once a channel is set"
-											: describeResults(undefined, zone),
+										? destination(draft, draft.results.channel)
+											? "Not set up yet: see above"
+											: "From preset once a channel is set"
+										: describeResults(undefined, zone),
 							},
 						]
 					: []),
@@ -961,6 +994,7 @@ export function createSchedulesFeature(deps: SchedulesDeps): Feature {
 			]);
 		}
 		if (draft.kind === "attendance") {
+			const resultsChannel = destination(draft, draft.results?.channel);
 			if (draft.closeMode === "duration") {
 				rows.push([
 					{
@@ -1027,9 +1061,11 @@ export function createSchedulesFeature(deps: SchedulesDeps): Feature {
 					{ draft: draft.id },
 				),
 				button(
-					draft.results
-						? `Results: in #${[...(draft.results.channel.name || "?")].slice(0, 20).join("")}`
-						: "Results: off",
+					resultsChannel
+						? `Results: in #${[...(resultsChannel.name || "?")].slice(0, 20).join("")}`
+						: draft.results
+							? "Results: in post channel"
+							: "Results: off",
 					ACTIONS.results,
 					{ draft: draft.id },
 				),
@@ -1096,9 +1132,9 @@ export function createSchedulesFeature(deps: SchedulesDeps): Feature {
 	}
 
 	/** For an unchanged edit, the occurrence the schedule itself would post next. */
-	function nextRunOf(draft: Draft, fallback: Date): Date {
+	function nextRunOf(draft: Draft, fallback: Date, at: Date): Date {
 		const schedule = deps.store.get(draft.editing as string);
-		return (schedule && nextRun(schedule, zone, now())) ?? fallback;
+		return (schedule && nextRun(schedule, zone, at)) ?? fallback;
 	}
 
 	function contentForm(draft: Draft): Form {
@@ -1255,7 +1291,7 @@ export function createSchedulesFeature(deps: SchedulesDeps): Feature {
 	}
 
 	function remindersForm(draft: Draft): Form {
-		const channel = draft.reminder?.channel;
+		const channel = destination(draft, draft.reminder?.channel);
 		return {
 			title: "Reminders",
 			submit: call(ACTIONS.reminded, { draft: draft.id }),
@@ -1275,7 +1311,10 @@ export function createSchedulesFeature(deps: SchedulesDeps): Feature {
 					kind: "channel",
 					name: "remind-in",
 					label: "Remind people in",
-					description: "Where to post the reminder. You need to be able to post there yourself.",
+					description:
+						draft.reminder?.channel === "post" && !channel
+							? "Leave empty to use the poll channel when you pick it."
+							: "Where to post the reminder. You need to be able to post there yourself.",
 					required: false,
 					...(channel ? { value: channel.id } : {}),
 				},
@@ -1304,6 +1343,7 @@ export function createSchedulesFeature(deps: SchedulesDeps): Feature {
 
 	function resultsForm(draft: Draft): Form {
 		const results = draft.results;
+		const channel = destination(draft, results?.channel);
 		const tokens = "{{count}}, {{names}}, {{question}}, {{link}} and {{date}} fill in.";
 		return {
 			title: "Results",
@@ -1313,9 +1353,12 @@ export function createSchedulesFeature(deps: SchedulesDeps): Feature {
 					kind: "channel",
 					name: "results-in",
 					label: "Post the results in",
-					description: "You need to be able to post there yourself. Empty for no results posts.",
+					description:
+						results?.channel === "post" && !channel
+							? "Leave empty to use the poll channel when you pick it. Clear all fields to turn results off."
+							: "You need to be able to post there yourself. Empty for no results posts.",
 					required: false,
-					...(results ? { value: results.channel.id } : {}),
+					...(channel ? { value: channel.id } : {}),
 				},
 				{
 					kind: "text",
@@ -1432,7 +1475,7 @@ export function createSchedulesFeature(deps: SchedulesDeps): Feature {
 
 	// ── Saving ───────────────────────────────────────────────────────────
 
-	async function save(ctx: ActionContext, draft: Draft): Promise<Reply> {
+	async function save(ctx: ScheduleContext, draft: Draft): Promise<Reply> {
 		if (saving.has(draft.id)) throw new UserFacingError(SCHEDULE_MESSAGES.saving);
 		saving.add(draft.id);
 		try {
@@ -1442,12 +1485,15 @@ export function createSchedulesFeature(deps: SchedulesDeps): Feature {
 		}
 	}
 
-	async function saveOnce(ctx: ActionContext, draft: Draft): Promise<Reply> {
+	async function saveOnce(ctx: ScheduleContext, draft: Draft): Promise<Reply> {
+		// Use the same cutoff for timing and delivery. A channel check can
+		// finish after an occurrence that was still ahead when Save was pressed.
+		const { requestedAt: at, visible } = ctx;
 		let ready: Ready;
 		try {
-			ready = await evaluate(draft);
+			ready = await evaluate(draft, visible, at);
 		} catch (error) {
-			if (error instanceof UserFacingError) return draftPanel(draft);
+			if (error instanceof UserFacingError) return draftPanel(draft, visible);
 			throw error;
 		}
 		const { start, recurrence, post, channel, name, retimed, reminder, results } = ready;
@@ -1455,7 +1501,6 @@ export function createSchedulesFeature(deps: SchedulesDeps): Feature {
 			// Monthly day-31 anchors may sit in an earlier month than the first
 			// post (so the intended day is kept). Count from now so that past
 			// anchor isn't treated as a missed occurrence.
-			const createdAt = now();
 			const schedule = deps.store.add({
 				name,
 				channelId: channel.id,
@@ -1465,8 +1510,9 @@ export function createSchedulesFeature(deps: SchedulesDeps): Feature {
 				recurrence,
 				paused: false,
 				createdBy: { ref: actorRef(ctx.principal), name: ctx.principal.displayName },
-				createdAt: createdAt.toISOString(),
-				lastRunAt: toInstant(start, zone) <= createdAt ? createdAt.toISOString() : null,
+				createdAt: at.toISOString(),
+				lastRunAt:
+					recurrence.kind === "monthly" && toInstant(start, zone) <= at ? at.toISOString() : null,
 				...(reminder ? { reminder } : {}),
 				...(results ? { results } : {}),
 			});
@@ -1483,7 +1529,7 @@ export function createSchedulesFeature(deps: SchedulesDeps): Feature {
 				"scheduled a post",
 			);
 			deps.reporter.breadcrumb("schedule", `created ${schedule.id}`, { id: schedule.id });
-			return detail(schedule, ctx.principal, "✅ **Saved.**");
+			return detail(schedule, ctx.principal, "✅ **Saved.**", at);
 		}
 		const schedule = ownSchedule(ctx, deps.store.get(draft.editing));
 		const updated = deps.store.update(schedule.id, {
@@ -1496,7 +1542,7 @@ export function createSchedulesFeature(deps: SchedulesDeps): Feature {
 			reminder,
 			results,
 			// New timing counts from now, like resume: nothing it "missed" before the edit goes out.
-			...(retimed ? { lastRunAt: fromNow(schedule, now()) } : {}),
+			...(retimed ? { lastRunAt: fromNow(schedule, at) } : {}),
 		});
 		drafts.remove(draft.id);
 		if (!updated) throw new UserFacingError(SCHEDULE_MESSAGES.scheduleGone);
@@ -1513,7 +1559,7 @@ export function createSchedulesFeature(deps: SchedulesDeps): Feature {
 			"edited a schedule",
 		);
 		deps.reporter.breadcrumb("schedule", `edited ${updated.id}`, { id: updated.id });
-		return detail(updated, ctx.principal, "✅ **Saved.**");
+		return detail(updated, ctx.principal, "✅ **Saved.**", at);
 	}
 
 	// ── Actions ──────────────────────────────────────────────────────────
@@ -1556,8 +1602,8 @@ export function createSchedulesFeature(deps: SchedulesDeps): Feature {
 			const channels = [
 				...(draft.sourceChannels ?? []),
 				draft.channel?.id,
-				draft.reminder?.channel?.id,
-				draft.results?.channel.id,
+				destination(draft, draft.reminder?.channel)?.id,
+				destination(draft, draft.results?.channel)?.id,
 				...Object.values(ctx.channels).map((channel) => channel.id),
 			];
 			if (
@@ -1649,8 +1695,6 @@ export function createSchedulesFeature(deps: SchedulesDeps): Feature {
 				channel: {
 					id: schedule.channelId,
 					name: schedule.channelName,
-					// Optimistic until they re-pick under Edit channel; send-time still checks.
-					caller: { canPost: true, canMentionEveryone: true, canCreatePolls: true },
 				},
 				...timing,
 				text: schedule.post.kind === "message" ? schedule.post.text : "",
@@ -1694,9 +1738,11 @@ export function createSchedulesFeature(deps: SchedulesDeps): Feature {
 						}
 					: {}),
 			});
-			return { reply: await draftPanel(draft) };
+			return { reply: await draftPanel(draft, ctx.visible) };
 		}),
-		onDraft(ACTIONS.draftView, [], async (_, draft) => ({ reply: await draftPanel(draft) })),
+		onDraft(ACTIONS.draftView, [], async (ctx, draft) => ({
+			reply: await draftPanel(draft, ctx.visible),
+		})),
 		onDraft(ACTIONS.content, [], (_, draft) => ({ form: contentForm(draft) })),
 		onDraft(
 			ACTIONS.contented,
@@ -1715,7 +1761,7 @@ export function createSchedulesFeature(deps: SchedulesDeps): Feature {
 								answers: String(ctx.args.answers ?? ""),
 							},
 				);
-				return { reply: await draftPanel(updated) };
+				return { reply: await draftPanel(updated, ctx.visible) };
 			},
 		),
 		onDraft(ACTIONS.channelEdit, [], (_, draft) => ({ form: channelForm(draft) })),
@@ -1723,10 +1769,8 @@ export function createSchedulesFeature(deps: SchedulesDeps): Feature {
 			ACTIONS.channeled,
 			[{ name: "channel", description: "Where", type: "channel", required: true }],
 			async (ctx, draft) => {
-				let updated = drafts.update(draft, { channel: ctx.channels.channel });
-				const finished = finishPendingPreset(updated);
-				if (finished) updated = drafts.update(updated, finished);
-				return { reply: await draftPanel(updated) };
+				const updated = drafts.update(draft, { channel: ctx.channels.channel });
+				return { reply: await draftPanel(updated, ctx.visible) };
 			},
 		),
 		onDraft(ACTIONS.timing, [], async (_, draft) => ({ reply: timingKindPanel(draft) })),
@@ -1779,7 +1823,7 @@ export function createSchedulesFeature(deps: SchedulesDeps): Feature {
 					time: repeat === "once" ? "" : time,
 					days,
 				});
-				return { reply: await draftPanel(updated) };
+				return { reply: await draftPanel(updated, ctx.visible) };
 			},
 		),
 		onDraft(ACTIONS.options, [], async (_, draft) => {
@@ -1809,6 +1853,7 @@ export function createSchedulesFeature(deps: SchedulesDeps): Feature {
 				return {
 					reply: await draftPanel(
 						updated,
+						ctx.visible,
 						`Applied **${PRESET_LABELS[preset]}**: ${presetDescription(preset)}. Adjust anything you like.`,
 					),
 				};
@@ -1962,17 +2007,17 @@ export function createSchedulesFeature(deps: SchedulesDeps): Feature {
 			async (ctx, draft) => {
 				const text = (name: string) =>
 					typeof ctx.args[name] === "string" ? (ctx.args[name] as string).trim() : "";
-				const picked = ctx.channels["results-in"];
+				const at = text("status-at");
+				const statusText = text("status-text");
+				const closedText = text("closed-text");
+				const channel = pickedDestination(
+					draft,
+					draft.results?.channel,
+					ctx.channels["results-in"],
+					Boolean(at || statusText || closedText),
+				);
 				const updated = drafts.update(draft, {
-					// No channel means no results posts.
-					results: picked
-						? {
-								at: text("status-at"),
-								statusText: text("status-text"),
-								closedText: text("closed-text"),
-								channel: { id: picked.id, name: picked.name, caller: picked.caller },
-							}
-						: undefined,
+					results: channel ? { at, statusText, closedText, channel } : undefined,
 				});
 				return { reply: await optionsPanel(updated) };
 			},
@@ -1985,18 +2030,14 @@ export function createSchedulesFeature(deps: SchedulesDeps): Feature {
 			],
 			async (ctx, draft) => {
 				const at = typeof ctx.args["remind-at"] === "string" ? ctx.args["remind-at"].trim() : "";
-				const picked = ctx.channels["remind-in"];
+				const channel = pickedDestination(
+					draft,
+					draft.reminder?.channel,
+					ctx.channels["remind-in"],
+					at !== "",
+				);
 				const updated = drafts.update(draft, {
-					// No time means no reminders.
-					reminder:
-						at === ""
-							? undefined
-							: {
-									at,
-									...(picked
-										? { channel: { id: picked.id, name: picked.name, caller: picked.caller } }
-										: {}),
-								},
+					reminder: at === "" ? undefined : { at, channel },
 				});
 				return { reply: await optionsPanel(updated) };
 			},
@@ -2010,7 +2051,7 @@ export function createSchedulesFeature(deps: SchedulesDeps): Feature {
 				if ([...text].length > MAX_MESSAGE_LENGTH) {
 					throw new UserFacingError(SCHEDULE_MESSAGES.mentionTooLong);
 				}
-				return { reply: await draftPanel(drafts.update(draft, { text })) };
+				return { reply: await draftPanel(drafts.update(draft, { text }), ctx.visible) };
 			},
 		),
 		onDraft(ACTIONS.rename, [], (_, draft) => ({ form: renameForm(draft) })),
@@ -2020,7 +2061,7 @@ export function createSchedulesFeature(deps: SchedulesDeps): Feature {
 			async (ctx, draft) => {
 				const typed = typeof ctx.args.name === "string" ? ctx.args.name.trim() : "";
 				const updated = drafts.update(draft, { name: typed === "" ? undefined : cleanName(typed) });
-				return { reply: await draftPanel(updated) };
+				return { reply: await draftPanel(updated, ctx.visible) };
 			},
 		),
 		onDraft(ACTIONS.save, [], async (ctx, draft) => ({ reply: await save(ctx, draft) })),

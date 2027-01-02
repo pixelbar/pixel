@@ -11,11 +11,12 @@ Until 1.0.0, releases stay on 0.x: `Added` bumps minor, `Fixed`/`Changed` (and t
 
 ### Added
 
-- **/schedule redesign (#303):** one timing question at a time (once = date and time; weekly/fortnightly = days + time with no separate date; monthly = day-of-month + time), a plain summary line on drafts and saved schedules, one edit screen with Content / Timing / Channel (and Poll options), attendance presets (weeknight and weekend), and last delivery outcome in the list (posted, skipped, failed or paused). Existing `schedules.yaml` entries keep posting at the same times. Makes #301 impossible; draft PR #302's When/days sync is unnecessary. Part of #285 (list status); private missed-post DMs are still open there. `schedule.edited` logs include start, recurrence kind and days.
+- **/schedule** now has one draft with separate content, timing and channel controls, two attendance presets and a summary of the next post. The list shows the latest delivery outcome (#303, part of #285).
 
 ### Fixed
 
-- **/schedule monthly day-of-month and fortnightly phase (#304):** creating or editing a monthly (or every-2-months) schedule for the 31st in a shorter month no longer rewrites the start day to that month's last day, so later months still aim for the 31st (clamped only when posting). Changing only the time of a fortnightly or weekly schedule — or its days while keeping the same every-N-weeks interval — keeps the existing week phase instead of sliding onto the other weeks.
+- **/schedule** uses the selected weekdays and time for weekly repeats, including when you move the first post to an earlier weekday. Edits preserve fortnightly alignment and the intended day of the month. Edit logs include the start, recurrence and weekdays (#301, #304).
+- **/schedule** rechecks your channel permissions on Save and delivers posts that become due during the check. Delivery history is stored separately so previous releases can still read schedules after a rollback (#304).
 - **Door control after a missing `home-switches.state`:** Pixel still starts with doors and the gate off (the deliberate fail-closed from #288), but now logs `home.kind_switch_missing` so operators can see why. `/park`'s `parking.gate_failed` log message matches the real reason (for example `off`) instead of always saying "not confirmed" (#299, Sentry PIXEL-2V).
 
 ### Changed

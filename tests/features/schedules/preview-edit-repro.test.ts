@@ -53,7 +53,7 @@ function setup() {
 	const posted: ChannelPost[] = [];
 	const clock = { now: NOW };
 	const poster = {
-		visibleChannels: async () => new Set([CHANNEL]),
+		visibleChannels: async () => new Map([[CHANNEL, channel().caller]]),
 		check: vi.fn(async (): Promise<ChannelCheck> => ({ ok: true, name: "general" })),
 		post: vi.fn(async (_id: string, post: ChannelPost) => {
 			posted.push(post);

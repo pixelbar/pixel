@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { parse, stringify } from "yaml";
 import { silentLogger } from "../../src/core/logger.ts";
 import {
 	MAX_SCHEDULES,
@@ -79,10 +80,61 @@ describe("ScheduleStore", () => {
 				},
 			}),
 		);
+		// The strict schema in v0.31 rejects any additional key in the main file.
+		expect(parse(readFileSync(file, "utf8"))).toEqual({
+			schedules: [{ ...sample(), id: added.id }],
+		});
+		const history = readFileSync(`${file}.outcomes`, "utf8");
+		expect(history).not.toMatch(/Hello|Ada|general|discord:/);
 		expect(new ScheduleStore({ file, logger: silentLogger }).get(added.id)?.lastOutcome).toEqual({
 			at: "2026-10-14T17:00:00.000Z",
 			result: "posted",
 		});
+	});
+
+	it("migrates an inline outcome on save and removes history on deletion", () => {
+		const lastOutcome = { at: "2026-10-14T17:00:00.000Z", result: "posted" } as const;
+		mkdirSync(join(dir, "data"));
+		writeFileSync(file, stringify({ schedules: [{ ...sample({ lastOutcome }), id: "abc234" }] }));
+		const store = new ScheduleStore({ file, logger: silentLogger });
+		expect(store.get("abc234")?.lastOutcome).toEqual(lastOutcome);
+		store.update("abc234", { paused: true });
+		expect(readFileSync(file, "utf8")).not.toContain("lastOutcome");
+		expect(new ScheduleStore({ file, logger: silentLogger }).get("abc234")?.lastOutcome).toEqual(
+			lastOutcome,
+		);
+		store.remove("abc234");
+		expect(parse(readFileSync(`${file}.outcomes`, "utf8"))).toEqual([]);
+	});
+
+	it("ignores stale history if an older release has since handled another post", () => {
+		const store = new ScheduleStore({ file, logger: silentLogger });
+		const at = "2026-10-14T17:00:00.000Z";
+		const { id } = store.add(sample({ lastRunAt: at, lastOutcome: { at, result: "posted" } }));
+		const after = { ...sample({ lastRunAt: "2026-10-17T17:00:00.000Z" }), id };
+		writeFileSync(file, stringify({ schedules: [after] }));
+		expect(new ScheduleStore({ file, logger: silentLogger }).all()).toEqual([after]);
+	});
+
+	it("keeps running and records handled occurrences even with unreadable or unwritable history", () => {
+		const store = new ScheduleStore({ file, logger: silentLogger });
+		const { id } = store.add(sample());
+		writeFileSync(`${file}.outcomes`, "invalid");
+		mkdirSync(`${file}.outcomes.tmp`);
+		const warn = vi.fn();
+		const logger = { ...silentLogger, warn };
+		logger.child = () => logger;
+		const loaded = new ScheduleStore({ file, logger });
+		expect(loaded.problem).toBeUndefined();
+		const at = "2026-10-14T17:00:00.000Z";
+		loaded.update(id, { lastRunAt: at, lastOutcome: { at, result: "posted" } });
+		expect(warn.mock.calls.map(([fields]) => fields.event)).toEqual([
+			"schedules.history_unreadable",
+			"schedules.history_save_failed",
+		]);
+		const restarted = new ScheduleStore({ file, logger: silentLogger });
+		expect(restarted.get(id)?.lastRunAt).toBe(at);
+		expect(restarted.get(id)?.lastOutcome).toBeUndefined();
 	});
 
 	it("still loads older schedule files that have no lastOutcome", () => {

@@ -201,6 +201,20 @@ const outcomeSchema = z.strictObject({
 	reason: z.enum(OUTCOME_REASONS).optional(),
 });
 
+// Delivery history is optional. Keeping it outside schedules.yaml means a
+// rollback to a version with a strict schedule schema still runs every post.
+const historySchema = z
+	.array(
+		z.strictObject({
+			id: z.string().regex(ID),
+			createdAt: z.iso.datetime(),
+			lastRunAt: z.iso.datetime().nullable(),
+			paused: z.boolean(),
+			lastOutcome: outcomeSchema,
+		}),
+	)
+	.max(MAX_SCHEDULES);
+
 const scheduleSchema = z
 	.strictObject({
 		id: z.string().regex(ID),
@@ -216,6 +230,7 @@ const scheduleSchema = z
 		createdBy: z.strictObject({ ref: z.string().min(1).max(64), name: z.string().max(100) }),
 		createdAt: z.iso.datetime(),
 		lastRunAt: z.iso.datetime().nullable(),
+		// Read inline outcomes from earlier builds of #304 until the next save.
 		lastOutcome: outcomeSchema.optional(),
 		reminder: reminderSchema.optional(),
 		results: resultsSchema.optional(),
@@ -337,7 +352,31 @@ export class ScheduleStore {
 		if (new Set(ids).size !== ids.length)
 			return this.#broken(`${this.#file} repeats a schedule id`);
 		this.#schedules = result.data.schedules as Schedule[];
+		this.#loadHistory(`${this.#file}.outcomes`);
 		return undefined;
+	}
+
+	#loadHistory(file: string): void {
+		try {
+			const history = historySchema.parse(parse(readFileSync(file, "utf8")));
+			for (const schedule of this.#schedules) {
+				// Ignore a stale cache after a rollback, failed write or ID reuse.
+				const entry = history.find(
+					(item) =>
+						item.id === schedule.id &&
+						item.createdAt === schedule.createdAt &&
+						item.lastRunAt === schedule.lastRunAt &&
+						item.paused === schedule.paused,
+				);
+				if (entry) schedule.lastOutcome ??= entry.lastOutcome;
+			}
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
+			this.#logger.warn(
+				{ event: "schedules.history_unreadable" },
+				"ignoring invalid schedule history",
+			);
+		}
 	}
 
 	#broken(problem: string): string {
@@ -350,7 +389,8 @@ export class ScheduleStore {
 			try {
 				mkdirSync(dirname(this.#file), { recursive: true });
 				const temp = `${this.#file}.tmp`;
-				writeFileSync(temp, HEADER + stringify({ schedules: next }));
+				const schedules = next.map(({ lastOutcome: _, ...schedule }) => schedule);
+				writeFileSync(temp, HEADER + stringify({ schedules }));
 				renameSync(temp, this.#file);
 			} catch (error) {
 				this.#logger.error(
@@ -358,6 +398,20 @@ export class ScheduleStore {
 					"couldn't save the schedules",
 				);
 				throw new ScheduleStoreError("Couldn't save the schedules, so nothing was changed.");
+			}
+			// A history failure must never prevent recording an already sent post.
+			try {
+				const file = `${this.#file}.outcomes`;
+				const history = next.flatMap(({ id, createdAt, lastRunAt, paused, lastOutcome }) =>
+					lastOutcome ? [{ id, createdAt, lastRunAt, paused, lastOutcome }] : [],
+				);
+				writeFileSync(`${file}.tmp`, stringify(history));
+				renameSync(`${file}.tmp`, file);
+			} catch {
+				this.#logger.warn(
+					{ event: "schedules.history_save_failed" },
+					"couldn't save schedule history",
+				);
 			}
 		}
 		this.#schedules = next;

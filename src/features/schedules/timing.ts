@@ -117,17 +117,26 @@ export function resolveTiming(
 		const clock = parseTimeOfDay(draft.time);
 		if (!clock) throw new UserFacingError(messages.badClock(zone));
 		const everyWeeks = draft.repeat === "weekly" ? 1 : 2;
-		// Keep the saved week (fortnight phase) when the interval stays the same —
-		// a time-only or days-only edit must not jump onto the other weeks.
 		const saved = draft.savedStart ? parseLocal(draft.savedStart) : undefined;
-		const keepWeekPhase =
-			schedule !== undefined &&
-			saved !== undefined &&
-			schedule.recurrence.kind === "weekly" &&
-			schedule.recurrence.everyWeeks === everyWeeks;
-		const start = keepWeekPhase
-			? { ...saved, hour: clock.hour, minute: clock.minute }
-			: nextWeeklyStart(days, clock, now, zone);
+		const prior = schedule?.recurrence;
+		let start: LocalDateTime;
+		if (saved && prior?.kind === "weekly" && prior.everyWeeks === everyWeeks) {
+			start = { ...saved, ...clock };
+			// Start is both a week anchor and a lower bound. Before the first
+			// post, an earlier newly selected weekday must be allowed to run.
+			if (days.some((day) => !prior.days.includes(day)) && toInstant(saved, zone) > now) {
+				if (everyWeeks === 1) {
+					start = nextWeeklyStart(days, clock, now, zone);
+				} else {
+					// Keep the same active fortnight, including its earlier weekdays.
+					const first = Math.min(...days.map((day) => WEEKDAYS.indexOf(day)));
+					const offset = first - WEEKDAYS.indexOf(weekdayOf(saved));
+					start = { ...addCalendarDays(saved, offset), ...clock };
+				}
+			}
+		} else {
+			start = nextWeeklyStart(days, clock, now, zone);
+		}
 		const recurrence = recurrenceFor(draft.repeat, start, days);
 		if (!schedule) return { start, recurrence, retimed: true };
 		assertHasNext({ ...schedule, start: formatLocal(start), recurrence }, zone, now, messages);

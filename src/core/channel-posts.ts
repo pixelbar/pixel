@@ -1,3 +1,4 @@
+import type { ResolvedChannel } from "./command.ts";
 import type { DoorbellMessage } from "./doorbell.ts";
 import { UserFacingError } from "./errors.ts";
 import type { Weekday } from "./recurrence.ts";
@@ -95,9 +96,11 @@ export type PostOptions = {
 /** What the platform says about posting in a channel, or why Pixel can't. */
 export type ChannelCheck = { ok: true; name: string } | { ok: false; problem: string };
 
+/** Only channels the actor can see, with their current permissions in each. */
+export type VisibleChannels = ReadonlyMap<string, ResolvedChannel["caller"]>;
+
 export type ChannelPoster = {
-	/** Current destinations this actor can see, independent of Pixel's posting permissions. */
-	visibleChannels(actorRef: string): Promise<ReadonlySet<string>>;
+	visibleChannels(actorRef: string): Promise<VisibleChannels>;
 	/** Whether Pixel can make this kind of post in the channel. */
 	check(channelId: string, post: ChannelPost): Promise<ChannelCheck>;
 	post(channelId: string, post: ChannelPost, options?: PostOptions): Promise<PostedMessage>;
@@ -130,7 +133,7 @@ export class ChannelPosts {
 	}
 
 	/** One snapshot per interaction. Never reuse an earlier answer after a failed lookup. */
-	async visibleChannels(actorRef: string): Promise<ReadonlySet<string> | undefined> {
+	async visibleChannels(actorRef: string): Promise<VisibleChannels | undefined> {
 		try {
 			return await this.#poster?.visibleChannels(actorRef);
 		} catch {

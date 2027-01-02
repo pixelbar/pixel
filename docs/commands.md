@@ -215,7 +215,7 @@ If you lose access, choose **Delete an unavailable schedule…**. Pick your sche
 
 **Mentions.** A message pings the people (`<@id>`) and roles (`<@&id>`) in it, and `@everyone` or `@here` if you could use those in that channel yourself. Typing `@name` in the form stays plain text, because Discord only turns it into a mention in the chat box, so use **Mention someone…** to pick a person: it adds their mention to the end of the message, and you can move it in **Edit content**. When the post goes out, Pixel checks again what you may ping there: if you can no longer post in that channel, or have left the server, nobody is pinged. A role only pings if it's set to be mentionable, or Pixel has Mention Everyone in that channel. Polls and attendance polls never ping.
 
-**Save** keeps it and shows it. A schedule shows the same summary line, what it will post next and its next few times. The list shows each schedule's next run and its last outcome (posted, skipped, failed or paused). If you made it, you can **Edit** it (the same one-screen draft, with **Save** again), **Pause** or **Resume** it, and **Delete** it (Pixel asks first). Someone else's is read-only.
+**Save** checks your current permissions for the post, reminders and results, then saves the schedule. A schedule shows the same summary line, what it will post next and its next few times. The list shows each schedule's next run and its last outcome (posted, skipped, failed or paused). If you made it, you can **Edit** it (the same one-screen draft, with **Save** again), **Pause** or **Resume** it, and **Delete** it (Pixel asks first). Someone else's is read-only.
 
 <PxPanel
 	command="/schedule"
@@ -227,7 +227,7 @@ If you lose access, choose **Delete an unavailable schedule…**. Pick your sche
 
 #### Attendance polls
 
-An **attendance poll** is for "who's coming?". A Discord poll always ends by announcing a winner ("the winner is No with 30%"). Pixel counts an attendance poll itself, so it ends with how many are coming instead. **Edit content** asks for the question and 1 to 5 answers, one per line, such as `Coming` and `Not coming`, or just `I'm coming`. Each answer becomes a button. New attendance drafts offer **Weeknight (Mon→Wed)** and **Weekend (Fri→Sun)** presets for post, close, reminder and results times; you can still change every field.
+An **attendance poll** is for "who's coming?". A Discord poll always ends by announcing a winner ("the winner is No with 30%"). Pixel counts an attendance poll itself, so it ends with how many are coming instead. **Edit content** asks for the question and 1 to 5 answers, one per line, such as `Coming` and `Not coming`, or just `I'm coming`. Each answer becomes a button. New attendance drafts offer **Weeknight (Mon→Wed)** and **Weekend (Fri→Sun)** presets. Both post at 09:00 and remind daily at 12:00. On the closing day, Pixel posts totals so far at 16:00 and final totals at 17:00. Reminders and results use the poll channel unless you pick another one. You can adjust the times before or after choosing a channel.
 
 On **Poll options**, choose **which answers count as coming** (the first one does to begin with) and when it closes. **Closing** lets you pick between two modes:
 
