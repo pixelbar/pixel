@@ -184,11 +184,13 @@ jobs:
           echo "No .env or access lists in ${PIN}."
 
   deploy:
-    name: Roll pixel-dev
+    name: Deploy dev and register slash commands
     needs: [resolve, publish]
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     environment: dev
+    outputs:
+      rollout: ${{ steps.roll.outcome }}
     permissions:
       contents: read
       id-token: write
@@ -217,6 +219,24 @@ jobs:
             exit 1
           fi
 
+      # Prepare registration before changing dev. Both steps share one approval.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ needs.resolve.outputs.sha }}
+
+      - uses: pnpm/action-setup@d9184bf108216479bc5a137cc391f4d7b14c870b # v6.1.0
+
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4.0.0
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
       - uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
         with:
           client-id: ${{ vars.ARM_CLIENT_ID }}
@@ -224,6 +244,7 @@ jobs:
           subscription-id: ${{ vars.ARM_SUBSCRIPTION_ID }}
 
       - name: Roll pixel-dev to the published image
+        id: roll
         env:
           IMAGE: ${{ needs.publish.outputs.image }}
           LABEL: ${{ needs.resolve.outputs.label }}
@@ -251,45 +272,16 @@ jobs:
           min="$(az containerapp show -g "${resource_group}" -n "${app_name}" --query "properties.template.scale.minReplicas" -o tsv)"
           max="$(az containerapp show -g "${resource_group}" -n "${app_name}" --query "properties.template.scale.maxReplicas" -o tsv)"
           echo "Running ${running} min=${min} max=${max} (${LABEL})"
+          if [ "${running}" != "${IMAGE}" ]; then
+            echo "::error::Expected ${IMAGE} on ${app_name}. Refusing to register slash commands."
+            exit 1
+          fi
           if [ "${max}" != "1" ] || [ "${min}" != "1" ]; then
             echo "Replica count is not 1 (min=${min} max=${max}). Two bots on one token would answer twice."
             exit 1
           fi
           echo "pixel-dev runs ${LABEL} (${IMAGE})." >> "${GITHUB_STEP_SUMMARY}"
           echo "Do not run just dev against the Pixel Dev token while pixel-dev is up."
-
-  register-dev:
-    name: Register dev slash commands
-    needs: [resolve, deploy]
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    environment: dev
-    permissions:
-      contents: read
-      id-token: write
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          ref: ${{ needs.resolve.outputs.sha }}
-
-      - uses: pnpm/action-setup@d9184bf108216479bc5a137cc391f4d7b14c870b # v6.1.0
-
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        with:
-          node-version-file: .nvmrc
-          cache: pnpm
-
-      - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4.0.0
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-
-      - uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
-        with:
-          client-id: ${{ vars.ARM_CLIENT_ID }}
-          tenant-id: ${{ vars.ARM_TENANT_ID }}
-          subscription-id: ${{ vars.ARM_SUBSCRIPTION_ID }}
 
       - name: Register slash commands on the Pixel Dev guild
         run: |
@@ -317,7 +309,7 @@ jobs:
             exit 1
           fi
           if ! token="$(az keyvault secret show --id "${token_url}" --query value -o tsv)"; then
-            echo "::error::Cannot read discord-token. A maintainer sets github_register_principal_id in infra/envs/dev and applies (ADR 0018). Until then: just register dev on a laptop, or re-run this job after the apply."
+            echo "::error::Cannot read discord-token. A maintainer sets github_register_principal_id in infra/envs/dev and applies (ADR 0018). The image is already deployed. Use just register dev from the deployed commit to retry registration alone."
             exit 1
           fi
           echo "::add-mask::${token}"
@@ -330,6 +322,8 @@ jobs:
   sentry-release:
     name: Sentry release (source maps)
     needs: [resolve, deploy]
+    # The image still needs source maps if only registration failed.
+    if: ${{ !cancelled() && needs.deploy.outputs.rollout == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

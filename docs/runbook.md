@@ -646,7 +646,10 @@ The tools that take `dev` or `prod` and load Pixel's config (`just register`, `j
 **Azure CD ([ADR 0010](adr/0010-ghcr-cd.md), [ADR 0013](adr/0013-release-workflow.md)):**
 
 - **`dev`:** from this tree, `just deploy dev`. Builds **linux/amd64** (Azure cannot run Mini arm64 images), pushes `ghcr.io/pixelbar/pixel:<sha>` (or `dev-dirty-*` if the tree is dirty) and `:dev`, then `az containerapp update` on `pixel-dev` only (min=max=1). Then `just register dev` against the Pixel Dev guild from `.env.dev` (or `.env`), then `just sentry-release` (skipped without org/token; a Sentry failure still fails the recipe but after commands are registered). Needs `gh auth refresh --scopes write:packages,read:packages,repo`, Docker, `az` on subscription `d150e252-e2f0-47fb-8a4a-c3f29e9aebd4`, and `.env` for register. Does not start Pixel. Pushes and pull requests never deploy by themselves (so a local SHA is not overwritten by another CI head).
-- **`dev` from a branch or PR** ([ADR 0018](adr/0018-deploy-dev-workflow.md)): GitHub → Actions → **Deploy dev** → Run workflow with a PR number (`123`), branch or SHA, or `just deploy-remote dev 123` (empty: your current branch, which must be pushed). It resolves the commit (refuses PRs from forks: push the branch here first), runs `just check` on it, publishes `:<sha>` and `:dev`, rolls `pixel-dev` in Environment `dev` (min=max=1, refuses unless the app has `PIXEL_ENV=dev`), registers dev slash commands from the running app's settings, and creates a Sentry release in environment `dev`. No version, tag or Terraform apply. It replaces whatever `pixel-dev` was running, including a laptop deploy, so say so in the team chat first. Runs queue. The register job fails closed until a maintainer sets `github_register_principal_id` in `infra/envs/dev` to `pixel-github-dev`'s principal ID and applies; then **Re-run failed jobs**, or `just register dev`.
+- **`dev` from a branch or PR** ([ADR 0018](adr/0018-deploy-dev-workflow.md)): GitHub → Actions → **Deploy dev** → Run workflow with a PR number (`123`), branch or SHA, or `just deploy-remote dev 123` (empty: your current branch, which must be pushed). The workflow refuses fork PRs, runs `just check` on the resolved commit and publishes `:<sha>` and `:dev`. Review that commit and approve **Deploy dev and register slash commands** once in GitHub Environment `dev`. The job requires `PIXEL_ENV=dev`, rolls `pixel-dev`, checks the configured image and min=max=1, then registers slash commands using the running app's settings. No version, tag or Terraform apply. Runs queue and replace whatever `pixel-dev` was running, including a laptop deploy, so tell the team first.
+
+  **If registration fails**, the image is already deployed and the Sentry job still runs. Registration requires a maintainer to set `github_register_principal_id` in `infra/envs/dev` to `pixel-github-dev`'s principal ID and apply it. To retry registration alone, run `just register dev` from the deployed commit. **Re-run failed jobs** requests approval again and repeats deployment, so check for newer deploys first.
+
 - **`prod`:** not on merge. `just deploy prod` refuses. A maintainer runs **Actions → Release → Run workflow** on `main` ([`.github/workflows/release.yml`](../.github/workflows/release.yml)). That runs `just check` on the `main` commit (if it fails, nothing is tagged, published or deployed), cuts Unreleased, tags `vX.Y.Z`, opens a GitHub Release, publishes `:<sha>` / `:vX.Y.Z` / `:main`, uploads Sentry source maps, and publishes the docs site. Approve **Deploy prod and register slash commands** once in GitHub Environment `prod` (reviewers, branch `main`). The job rolls `pixel-prod` to the release image. No Terraform apply. Fails closed without `ARM_*` or if `pixel-prod` does not exist yet. Never copy `pixel-dev-kv` or the Mini local Discord token into prod. After checking the configured image and replica settings, the same job reads the app ID, guild ID and `discord-token` reference from `pixel-prod` itself, refuses unless `PIXEL_ENV=prod`, and runs `just register-ci prod` (example access lists, throwaway data dir). Registration requires `github_register_principal_id` in `infra/envs/prod` ([ADR 0014](adr/0014-release-registers-commands.md)).
 
   **If registration fails**, the image is already deployed. To retry only registration, check out the deployed release tag and run `just register prod` with `.env.prod`. **Re-run failed jobs** requests approval again and repeats deployment, so first check that no newer release has shipped.
@@ -737,7 +740,7 @@ flowchart TD
   bump --> clogm[Changelog merge into open PRs]
 ```
 
-Deploy dev ([ADR 0018](adr/0018-deploy-dev-workflow.md)): GitHub → Actions → **Deploy dev** → Run workflow, or `just deploy-remote dev <ref>`.:
+Run [Deploy dev](adr/0018-deploy-dev-workflow.md) from GitHub → Actions → **Deploy dev** → Run workflow or with `just deploy-remote dev <ref>`.
 
 ```mermaid
 flowchart TD
@@ -746,9 +749,11 @@ flowchart TD
   resolve -->|fork PR| refuse[Refuse]
   resolve -->|yes| check[just check on that commit]
   check --> img["GHCR :sha and :dev"]
-  img --> roll["Environment dev: az containerapp update pixel-dev"]
-  roll --> register[Register dev slash commands]
-  roll --> sentry[Sentry maps environment dev]
+  img --> approve[Environment dev approval]
+  approve --> roll[az containerapp update pixel-dev]
+  roll --> verify[Check image and replica settings]
+  verify --> register[Register dev slash commands]
+  verify --> sentry[Sentry maps environment dev]
   human --> note[Never touches pixel-prod]
 ```
 
