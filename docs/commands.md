@@ -194,46 +194,42 @@ If you lose access, choose **Delete an unavailable schedule…**. Pick your sche
 	caption="The menu lists visible schedules and offers New message, New poll and New attendance poll."
 />
 
-**New message**, **New poll** and **New attendance poll** open a form. When is a day, a time or both, such as `wed 1900`, `14th oct 19:00`, `tomorrow noon`, `tonight 8`, `next fri`, `now` or `in 1 hour`. `next fri` is Friday of next week; `fri` is the coming one. A poll's form asks for the question and its answers, one per line (2 to 10), instead of the message. Date tokens like <code v-pre>{{date}}</code> are filled in when it's posted.
+**New message**, **New poll** and **New attendance poll** open a **draft** on one screen. Use **Edit content**, **Edit timing** and **Edit channel** (and **Poll options** for polls). Timing asks **Once or repeating?** first: once is a date and time; weekly or every 2 weeks is which days plus a time (no separate date); monthly is the day of the month plus a time. A one-off When is a day, a time or both, such as `wed 1900`, `14th oct 19:00`, `tomorrow noon`, `tonight 8`, `next fri`, `now` or `in 1 hour`. Date tokens like <code v-pre>{{date}}</code> are filled in when it's posted. The draft leads with a plain summary, for example "Would post every Friday at 08:00 in #general, next on Fri 16 Oct".
+
+<PxPanel
+	command="/schedule"
+	:content="['Pizza night tonight! Doors open at 19:00.']"
+	:embeds="[{ title: 'New message', lines: ['Nothing is saved until you press **Save**.', '', 'Would post every Wednesday at **19:00** in #general, next on **Wed 14 Oct**', 'Above is what it will post, with dates filled in. Pings don\'t fire here.'], fields: [{ name: 'Content', value: 'Pizza night tonight! Doors open at 19:00.' }, { name: 'Timing', value: 'Weekly on Wednesday' }, { name: 'Channel', value: '#general', inline: true }, { name: 'What', value: 'A message', inline: true }] }]"
+	:rows="[[{ label: 'Edit content' }, { label: 'Edit timing' }, { label: 'Edit channel' }], [{ label: 'Mention someone…' }], [{ label: 'Save', style: 'success' }, { label: 'Rename' }, { label: 'Cancel' }]]"
+	caption="A draft: summary line, Content / Timing / Channel sections, and one Save."
+/>
 
 <PxModal
-	title="New message"
+	title="Weekly"
 	:fields="[
-		{ label: 'Channel', hint: 'Where to post it. You need to be able to post there yourself.', kind: 'picker', value: '#general' },
-		{ label: 'When', hint: 'In Europe/Amsterdam. A day, a time or both.', kind: 'text', value: '19:00 · fri 8pm · 14th oct · tomorrow noon · in 2 hours' },
-		{ label: 'Repeat', kind: 'radio', choices: ['Once', 'Weekly', 'Every 2 weeks', 'Monthly', 'Every 2 months'], picked: 'Weekly' },
-		{ label: 'Message', hint: 'Stored as typed. The draft fills {{date}} and shows mentions; <@id> is a person.', kind: 'paragraph', value: 'What to post. Markdown works. {{date}} and {{date+2}} fill in when it\'s posted.' },
+		{ label: 'Which days?', hint: 'No separate date — the next run is taken from these and the time.', kind: 'radio', choices: ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'], picked: 'Wednesday' },
+		{ label: 'Time', hint: 'Time of day in Europe/Amsterdam.', kind: 'text', value: '19:00' },
 	]"
-	caption="The form for a new message: the channel, when, how often, and the text."
+	caption="Weekly timing: days and a time only, so they can't disagree with a separate When date."
 />
 
-Nothing is saved yet. Pixel shows a **draft**: the time it understood, and exactly what it will post (dates filled in; pings don't fire there). Settings that only sometimes apply are on the draft, and only when they do: the days for a weekly repeat; how long a poll stays open, whether it allows several answers and its daily **Reminders** (a link to the poll, never in its last 30 minutes); and, on a message, **Mention someone…**. If something's wrong, the draft says what and still shows the filled preview, and **Edit details** opens the form again with what you typed.
+**Mentions.** A message pings the people (`<@id>`) and roles (`<@&id>`) in it, and `@everyone` or `@here` if you could use those in that channel yourself. Typing `@name` in the form stays plain text, because Discord only turns it into a mention in the chat box, so use **Mention someone…** to pick a person: it adds their mention to the end of the message, and you can move it in **Edit content**. When the post goes out, Pixel checks again what you may ping there: if you can no longer post in that channel, or have left the server, nobody is pinged. A role only pings if it's set to be mentionable, or Pixel has Mention Everyone in that channel. Polls and attendance polls never ping.
+
+**Save** keeps it and shows it. A schedule shows the same summary line, what it will post next and its next few times. The list shows each schedule's next run and its last outcome (posted, skipped, failed or paused). If you made it, you can **Edit** it (the same one-screen draft, with **Save** again), **Pause** or **Resume** it, and **Delete** it (Pixel asks first). Someone else's is read-only.
 
 <PxPanel
 	command="/schedule"
 	:content="['Pizza night tonight! Doors open at 19:00.']"
-	:embeds="[{ title: 'New message', lines: ['Nothing is saved until you press **Save**.', '', '**#general** · first post **Wed 14 Oct 2026, 19:00** (Europe/Amsterdam) · weekly on Wednesday', 'Above is what it will post, with dates filled in. Pings don\'t fire here.'], fields: [{ name: 'Name', value: 'Pizza night tonight! Doors open at 19:00.', inline: true }, { name: 'What', value: 'A message', inline: true }] }]"
-	:rows="[[{ select: 'Which days?' }], [{ label: 'Mention someone…' }], [{ label: 'Save', style: 'success' }, { label: 'Edit details' }, { label: 'Rename' }, { label: 'Cancel' }]]"
-	caption="A draft: the post as it will look, when it goes out, the days for a weekly repeat, and Save to keep it."
-/>
-
-**Mentions.** A message pings the people (`<@id>`) and roles (`<@&id>`) in it, and `@everyone` or `@here` if you could use those in that channel yourself. Typing `@name` in the form stays plain text, because Discord only turns it into a mention in the chat box, so use **Mention someone…** to pick a person: it adds their mention to the end of the message, and you can move it in **Edit details**. When the post goes out, Pixel checks again what you may ping there: if you can no longer post in that channel, or have left the server, nobody is pinged. A role only pings if it's set to be mentionable, or Pixel has Mention Everyone in that channel. Polls and attendance polls never ping.
-
-**Save** keeps it and shows it. A schedule shows what it will post next and its next few times. If you made it, you can **Edit** it (the same form and draft, with **Save** again), **Pause** or **Resume** it, and **Delete** it (Pixel asks first). Someone else's is read-only.
-
-<PxPanel
-	command="/schedule"
-	:content="['Pizza night tonight! Doors open at 19:00.']"
-	:embeds="[{ title: 'Pizza night tonight! Doors open at 19:00.', lines: ['Next post: **Wed 14 Oct 2026, 19:00** (Europe/Amsterdam).', 'Made by you.', '', 'Above is what it will post next time, with dates filled in. Pings don\'t fire here.'], fields: [{ name: 'Channel', value: '#general', inline: true }, { name: 'Repeats', value: 'Weekly on Wednesday', inline: true }, { name: 'What', value: 'A message' }] }]"
+	:embeds="[{ title: 'Pizza night tonight! Doors open at 19:00.', lines: ['Posts every Wednesday at **19:00** in #general, next on **Wed 14 Oct**', 'Made by you.', '', 'Above is what it will post next time, with dates filled in. Pings don\'t fire here.'], fields: [{ name: 'Channel', value: '#general', inline: true }, { name: 'Repeats', value: 'Weekly on Wednesday', inline: true }, { name: 'What', value: 'A message' }] }]"
 	:rows="[[{ label: 'Edit', style: 'primary' }, { label: 'Pause' }, { label: 'Delete', style: 'danger' }], [{ label: '← All schedules' }]]"
-	caption="One of your schedules: what it will post next, with Edit, Pause and Delete."
+	caption="One of your schedules: summary line, with Edit, Pause and Delete."
 />
 
 #### Attendance polls
 
-An **attendance poll** is for "who's coming?". A Discord poll always ends by announcing a winner ("the winner is No with 30%"). Pixel counts an attendance poll itself, so it ends with how many are coming instead. Its form asks for the question and 1 to 5 answers, one per line, such as `Coming` and `Not coming`, or just `I'm coming`. Each answer becomes a button.
+An **attendance poll** is for "who's coming?". A Discord poll always ends by announcing a winner ("the winner is No with 30%"). Pixel counts an attendance poll itself, so it ends with how many are coming instead. **Edit content** asks for the question and 1 to 5 answers, one per line, such as `Coming` and `Not coming`, or just `I'm coming`. Each answer becomes a button. New attendance drafts offer **Weeknight (Mon→Wed)** and **Weekend (Fri→Sun)** presets for post, close, reminder and results times; you can still change every field.
 
-On the draft, choose **which answers count as coming** (the first one does to begin with) and when it closes. **Closing** lets you pick between two modes:
+On **Poll options**, choose **which answers count as coming** (the first one does to begin with) and when it closes. **Closing** lets you pick between two modes:
 
 - **Duration mode**: the poll closes after a fixed time from when it's posted (1 hour, 1 day, 1 week…). Pick the duration from the menu.
 - **Day & time mode**: the poll closes at a fixed weekday and time (e.g. Wednesday 23:59). Pick the weekday from the menu, then press **Closing** to set the time. For recurring schedules, the poll closes at the next occurrence of that day and time after each post.

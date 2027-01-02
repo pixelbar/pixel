@@ -69,6 +69,50 @@ describe("ScheduleStore", () => {
 		expect(new ScheduleStore({ file, logger: silentLogger }).all()).toEqual(store.all());
 	});
 
+	it("keeps a last delivery outcome across a restart (#303)", () => {
+		const store = new ScheduleStore({ file, logger: silentLogger });
+		const added = store.add(
+			sample({
+				lastOutcome: {
+					at: "2026-10-14T17:00:00.000Z",
+					result: "posted",
+				},
+			}),
+		);
+		expect(new ScheduleStore({ file, logger: silentLogger }).get(added.id)?.lastOutcome).toEqual({
+			at: "2026-10-14T17:00:00.000Z",
+			result: "posted",
+		});
+	});
+
+	it("still loads older schedule files that have no lastOutcome", () => {
+		mkdirSync(join(dir, "data"), { recursive: true });
+		writeFileSync(
+			file,
+			`schedules:
+  - id: abc234
+    name: Weekly
+    channelId: "100000000000000050"
+    channelName: general
+    post:
+      kind: message
+      text: Hello
+    start: 2026-10-14T19:00
+    recurrence:
+      kind: once
+    paused: false
+    createdBy:
+      ref: discord:100000000000000002
+      name: Ada
+    createdAt: 2026-10-12T08:00:00.000Z
+    lastRunAt: null
+`,
+		);
+		const store = new ScheduleStore({ file, logger: silentLogger });
+		expect(store.problem).toBeUndefined();
+		expect(store.get("abc234")?.lastOutcome).toBeUndefined();
+	});
+
 	it("reads a message saved with the old pings flag, and drops it on the next save", () => {
 		mkdirSync(join(dir, "data"), { recursive: true });
 		const legacy = (mentions: boolean, id: string) =>

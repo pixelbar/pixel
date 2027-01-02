@@ -48,6 +48,11 @@ export type Schedule = {
 	createdAt: string;
 	/** The last occurrence handled (posted or skipped), so nothing is posted twice. */
 	lastRunAt: string | null;
+	/**
+	 * Bounded last delivery outcome for the owner (#303 / part of #285). Safe reason
+	 * codes only — never a post body or raw upstream error.
+	 */
+	lastOutcome?: ScheduleOutcome;
 	/** For a poll: a reminder posted every day while it's open, in another channel. */
 	reminder?: PollReminder;
 	/** For an attendance poll: where and when Pixel posts who's coming. */
@@ -90,6 +95,17 @@ export type PostedPoll = {
 	postedAt: string;
 	closesAt: string;
 };
+
+/** What happened the last time the runner handled an occurrence. */
+export type ScheduleOutcome = {
+	/** The occurrence's instant (ISO). */
+	at: string;
+	result: "posted" | "skipped" | "failed" | "paused";
+	/** Safe code only: `too_late`, `no_access`, `error`. */
+	reason?: "too_late" | "no_access" | "error";
+};
+
+export const OUTCOME_REASONS = ["too_late", "no_access", "error"] as const;
 
 const ID = /^[a-z0-9]{6}$/;
 const snowflake = z.string().regex(/^\d{17,20}$/);
@@ -179,6 +195,12 @@ const postedPollSchema = z.strictObject({
 	closesAt: z.iso.datetime(),
 });
 
+const outcomeSchema = z.strictObject({
+	at: z.iso.datetime(),
+	result: z.enum(["posted", "skipped", "failed", "paused"]),
+	reason: z.enum(OUTCOME_REASONS).optional(),
+});
+
 const scheduleSchema = z
 	.strictObject({
 		id: z.string().regex(ID),
@@ -194,6 +216,7 @@ const scheduleSchema = z
 		createdBy: z.strictObject({ ref: z.string().min(1).max(64), name: z.string().max(100) }),
 		createdAt: z.iso.datetime(),
 		lastRunAt: z.iso.datetime().nullable(),
+		lastOutcome: outcomeSchema.optional(),
 		reminder: reminderSchema.optional(),
 		results: resultsSchema.optional(),
 		lastPoll: postedPollSchema.optional(),

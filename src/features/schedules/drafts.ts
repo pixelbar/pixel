@@ -6,6 +6,9 @@ import type { Weekday } from "../../core/recurrence.ts";
 export const REPEATS = ["once", "weekly", "fortnightly", "monthly", "every-2-months"] as const;
 export type Repeat = (typeof REPEATS)[number];
 
+/** Attendance timing presets (#303); values match `ATTENDANCE_PRESETS`. */
+export type AttendancePresetId = "weeknight" | "weekend";
+
 /**
  * A scheduled post being made or changed, before it's saved. Nothing in a draft
  * posts or reaches the schedules file until the person presses Save.
@@ -22,12 +25,24 @@ export type Draft = {
 	kind: "message" | "poll" | "attendance";
 	/** As picked on the form, with what the person may do there. */
 	channel?: ResolvedChannel;
-	/** As typed. */
+	/**
+	 * Timing as answered one question at a time (#303):
+	 * - once: a date and time in `when`
+	 * - weekly/fortnightly: `days` + `time` (no separate date)
+	 * - monthly / every-2-months: day-of-month in `when` + `time`
+	 */
 	when: string;
-	/** On an edit: what `when` was filled in with. Unchanged means keep the timing. */
-	whenAsShown?: string;
+	/** Time of day for repeating schedules, as typed ("08:00", "8am"). */
+	time: string;
+	/**
+	 * Fingerprint of timing fields when the draft was opened for edit. Matching it
+	 * means keep `savedStart` so posts don't move.
+	 */
+	timingAsShown?: string;
+	/** The schedule's start while editing, kept when timing is unchanged. */
+	savedStart?: string;
 	repeat: Repeat;
-	/** For weekly and fortnightly. Unset means the first post's weekday. */
+	/** For weekly and fortnightly. Required before save; never derived from a date. */
 	days?: readonly Weekday[];
 	text: string;
 	question: string;
@@ -67,6 +82,11 @@ export type Draft = {
 		closedText: string;
 		channel: { id: string; name: string; caller?: ResolvedChannel["caller"] };
 	};
+	/**
+	 * Attendance preset chosen before a channel was picked. Finished when the
+	 * channel lands, so reminders and results get a destination.
+	 */
+	pendingPreset?: AttendancePresetId;
 };
 
 /** How long a draft lasts without being touched. */

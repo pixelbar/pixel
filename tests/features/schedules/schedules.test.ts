@@ -210,53 +210,132 @@ function setup(options: { check?: ChannelCheck } = {}) {
 		return act(control.call.action, args, { userId });
 	};
 
-	/** Submits a form with these fields (and a picked channel). */
+	/** Submits a form with these fields (and a picked channel when the form has one). */
 	const submit = (
 		form: Form,
 		fields: Record<string, string>,
 		opts: { channel?: ResolvedChannel; userId?: string } = {},
 	) => {
+		const hasChannel = form.fields.some((f) => f.kind === "channel" && f.name === "channel");
 		const picked = opts.channel === undefined ? channel() : opts.channel;
 		return act(
 			form.submit.action,
-			{ ...(form.submit.args as Record<string, string>), ...fields, channel: picked.id },
-			{ channels: { channel: picked }, ...(opts.userId ? { userId: opts.userId } : {}) },
+			{
+				...(form.submit.args as Record<string, string>),
+				...fields,
+				...(hasChannel ? { channel: picked.id } : {}),
+			},
+			{
+				...(hasChannel ? { channels: { channel: picked } } : {}),
+				...(opts.userId ? { userId: opts.userId } : {}),
+			},
 		);
 	};
 
-	/** Opens the form for a new message or poll. */
-	const newForm = async (kind: "message" | "poll" | "attendance") => {
-		const outcome = await click(
-			(await open()).reply,
-			kind === "message" ? "New message" : kind === "poll" ? "New poll" : "New attendance poll",
-		);
-		if (outcome.kind !== "form") throw new Error("expected a form");
-		return outcome.form;
+	const newLabel = (kind: "message" | "poll" | "attendance") =>
+		kind === "message" ? "New message" : kind === "poll" ? "New poll" : "New attendance poll";
+
+	/** New message / poll / attendance: the empty draft panel. */
+	const openDraft = async (kind: "message" | "poll" | "attendance", userId: string = IDS.member) =>
+		replyOf(await click((await open(userId)).reply, newLabel(kind)));
+
+	const setChannel = async (draft: Reply, ch: ResolvedChannel = channel()) => {
+		const form = formOf(await click(draft, "Edit channel"));
+		return replyOf(await submit(form, {}, { channel: ch }));
 	};
 
-	/** The draft panel for a new message. */
+	const setOnceTiming = async (draft: Reply, when = "wed 19:00") => {
+		const pick = replyOf(await click(draft, "Edit timing"));
+		const form = formOf(await click(pick, "Once"));
+		return replyOf(await submit(form, { when }));
+	};
+
+	const setWeeklyTiming = async (
+		draft: Reply,
+		opts: { days: string[]; time: string; fortnightly?: boolean },
+	) => {
+		const pick = replyOf(await click(draft, "Edit timing"));
+		const form = formOf(await click(pick, opts.fortnightly ? "Every 2 weeks" : "Weekly"));
+		return replyOf(await submit(form, { days: opts.days.join(", "), time: opts.time }));
+	};
+
+	const setMonthlyTiming = async (
+		draft: Reply,
+		opts: { when: string; time: string; everyTwo?: boolean },
+	) => {
+		const pick = replyOf(await click(draft, "Edit timing"));
+		const form = formOf(await click(pick, opts.everyTwo ? "Every 2 months" : "Monthly"));
+		return replyOf(await submit(form, { when: opts.when, time: opts.time }));
+	};
+
+	const setContent = async (draft: Reply, fields: Record<string, string>) => {
+		const form = formOf(await click(draft, "Edit content"));
+		return replyOf(await submit(form, fields));
+	};
+
+	const weekdayFrom = (when: string) => {
+		const token = when.trim().toLowerCase().split(/\s+/)[0] ?? "wed";
+		return token.slice(0, 3);
+	};
+
+	const clockFrom = (when: string) => {
+		const match = /(\d{1,2}:\d{2})\s*$/.exec(when.trim());
+		return match?.[1] ?? "19:00";
+	};
+
+	const applyTiming = async (draft: Reply, fields: Record<string, string>) => {
+		const repeat = fields.repeat ?? "once";
+		if (repeat === "weekly" || repeat === "fortnightly") {
+			const when = fields.when ?? "wed 19:00";
+			const days = (fields.days ?? weekdayFrom(when)).split(/,\s*/).filter(Boolean);
+			return setWeeklyTiming(draft, {
+				days,
+				time: fields.time ?? clockFrom(when),
+				fortnightly: repeat === "fortnightly",
+			});
+		}
+		if (repeat === "monthly" || repeat === "every-2-months") {
+			return setMonthlyTiming(draft, {
+				when: fields.when ?? "14",
+				time: fields.time ?? "19:00",
+				everyTwo: repeat === "every-2-months",
+			});
+		}
+		return setOnceTiming(draft, fields.when ?? "wed 19:00");
+	};
+
+	/** A filled-in message draft, ready to save unless a field is invalid. */
 	const draftMessage = async (
 		fields: Record<string, string> = {},
 		ch: ResolvedChannel = channel(),
-	) =>
-		submit(
-			await newForm("message"),
-			{ when: "wed 19:00", repeat: "once", text: "Pizza night tonight!", ...fields },
-			{ channel: ch },
-		);
+	) => {
+		let draft = await openDraft("message");
+		draft = await setChannel(draft, ch);
+		draft = await applyTiming(draft, fields);
+		return {
+			kind: "update" as const,
+			reply: await setContent(draft, { text: fields.text ?? "Pizza night tonight!" }),
+		};
+	};
 
-	const draftPoll = async (fields: Record<string, string> = {}, ch: ResolvedChannel = channel()) =>
-		submit(
-			await newForm("poll"),
-			{
-				when: "wed 19:00",
-				repeat: "once",
-				question: "Who's coming?",
-				answers: "Yes\nNo\nMaybe",
-				...fields,
-			},
-			{ channel: ch },
-		);
+	const draftPoll = async (
+		fields: Record<string, string> = {},
+		ch: ResolvedChannel = channel(),
+	) => {
+		let draft = await openDraft("poll");
+		draft = await setChannel(draft, ch);
+		draft = await applyTiming(draft, fields);
+		return {
+			kind: "update" as const,
+			reply: await setContent(draft, {
+				question: fields.question ?? "Who's coming?",
+				answers: fields.answers ?? "Yes\nNo\nMaybe",
+			}),
+		};
+	};
+
+	const pollOptions = async (draft: Reply) => replyOf(await click(draft, "Poll options"));
+	const backToDraft = async (panel: Reply) => replyOf(await click(panel, "← Back to draft"));
 
 	/** Makes and saves a message, returning the schedule's panel. */
 	const message = async (fields: Record<string, string> = {}, ch: ResolvedChannel = channel()) =>
@@ -276,18 +355,18 @@ function setup(options: { check?: ChannelCheck } = {}) {
 	const draftAttendance = async (
 		fields: Record<string, string> = {},
 		ch: ResolvedChannel = channel(),
-	) =>
-		submit(
-			await newForm("attendance"),
-			{
-				when: "wed 19:00",
-				repeat: "once",
-				question: "Who's coming on {{day}}?",
-				answers: "Coming\nNot coming",
-				...fields,
-			},
-			{ channel: ch },
-		);
+	) => {
+		let draft = await openDraft("attendance");
+		draft = await setChannel(draft, ch);
+		draft = await applyTiming(draft, fields);
+		return {
+			kind: "update" as const,
+			reply: await setContent(draft, {
+				question: fields.question ?? "Who's coming on {{day}}?",
+				answers: fields.answers ?? "Coming\nNot coming",
+			}),
+		};
+	};
 
 	return {
 		store,
@@ -306,7 +385,14 @@ function setup(options: { check?: ChannelCheck } = {}) {
 		act,
 		click,
 		submit,
-		newForm,
+		openDraft,
+		setChannel,
+		setOnceTiming,
+		setWeeklyTiming,
+		setMonthlyTiming,
+		setContent,
+		pollOptions,
+		backToDraft,
 		draftMessage,
 		draftPoll,
 		message,
@@ -477,9 +563,9 @@ describe("the list", () => {
 			"💬 Finished",
 		]);
 		expect(list?.options.map((o) => o.description)).toEqual([
-			"#general · next Mon 12 Oct 2026, 19:00 · every 2 months on the 12th",
-			"#general · next Tue 13 Oct 2026, 19:00 · once · by Sam",
-			"#general · next Tue 20 Oct 2026, 19:00 · once",
+			"#general · next Mon 12 Oct 19:00 · every 2 months on the 12th",
+			"#general · next Tue 13 Oct 19:00 · once · by Sam",
+			"#general · next Tue 20 Oct 19:00 · once",
 			"#general · paused · once",
 			"#general · finished · once",
 		]);
@@ -518,28 +604,77 @@ describe("the list", () => {
 			"\\*\\*@everyone\\*\\* \\[x\\](https://e.x)",
 		);
 	});
+
+	it("includes the last delivery outcome in the list (#303)", async () => {
+		const { open, store } = setup();
+		add(store, {
+			name: "Posted",
+			start: "2026-10-13T19:00",
+			lastOutcome: { at: "2026-10-06T17:00:00.000Z", result: "posted" },
+		});
+		add(store, {
+			name: "Skipped",
+			start: "2026-10-14T19:00",
+			lastOutcome: { at: "2026-10-07T17:00:00.000Z", result: "skipped", reason: "too_late" },
+		});
+		add(store, {
+			name: "Failed",
+			start: "2026-10-15T19:00",
+			lastOutcome: { at: "2026-10-08T17:00:00.000Z", result: "failed", reason: "error" },
+		});
+		const list = selectOf((await open()).reply, "Choose a schedule…");
+		expect(list?.options.map((o) => [o.label, o.description])).toEqual([
+			["💬 Posted", "#general · next Tue 13 Oct 19:00 · posted · once"],
+			["💬 Skipped", "#general · next Wed 14 Oct 19:00 · skipped · once"],
+			["💬 Failed", "#general · next Thu 15 Oct 19:00 · failed · once"],
+		]);
+	});
 });
 
 describe("making a message", () => {
-	it("opens a form for the channel, when, repeat and text", async () => {
-		const { newForm } = setup();
-		const form = await newForm("message");
-		expect(form.title).toBe("New message");
-		expect(form.fields.map((f) => [f.kind, f.name])).toEqual([
-			["channel", "channel"],
-			["text", "when"],
-			["radio", "repeat"],
-			["text", "text"],
+	it("opens a draft panel, not a combined form", async () => {
+		const { openDraft } = setup();
+		const reply = await openDraft("message");
+		expect(reply.embeds?.[0]?.title).toBe("New message");
+		expect(said(reply.embeds?.[0])).toContain("Nothing is saved until you press **Save**.");
+		expect(labels(reply)).toEqual([
+			"Edit content",
+			"Edit timing",
+			"Edit channel",
+			"Mention someone…",
+			"Save",
+			"Rename",
+			"Cancel",
 		]);
-		const repeat = form.fields[2];
-		expect(repeat?.kind === "radio" && repeat.options.map((o) => [o.label, o.selected])).toEqual([
-			["Once", true],
-			["Weekly", undefined],
-			["Every 2 weeks", undefined],
-			["Monthly", undefined],
-			["Every 2 months", undefined],
+		expect(button(reply, "Save")?.disabled).toBe(true);
+	});
+
+	it("asks once or repeating, then only for what that kind needs", async () => {
+		const { openDraft, click } = setup();
+		const draft = await openDraft("message");
+		const pick = replyOf(await click(draft, "Edit timing"));
+		expect(pick.embeds?.[0]?.title).toBe("Once or repeating?");
+		expect(labels(pick)).toEqual([
+			"Once",
+			"Weekly",
+			"Every 2 weeks",
+			"Monthly",
+			"Every 2 months",
+			"← Back",
 		]);
-		expect(form.fields[1]?.description).toContain(AMS);
+		expect(formOf(await click(pick, "Once")).fields.map((f) => f.name)).toEqual(["when"]);
+		expect(formOf(await click(pick, "Weekly")).fields.map((f) => [f.kind, f.name])).toEqual([
+			["checkboxes", "days"],
+			["text", "time"],
+		]);
+		expect(formOf(await click(pick, "Monthly")).fields.map((f) => f.name)).toEqual([
+			"when",
+			"time",
+		]);
+		expect(formOf(await click(draft, "Edit content")).fields.map((f) => f.name)).toEqual(["text"]);
+		expect(formOf(await click(draft, "Edit channel")).fields.map((f) => f.name)).toEqual([
+			"channel",
+		]);
 	});
 
 	it("shows a draft with the time it understood and the post filled in, and saves nothing yet", async () => {
@@ -549,11 +684,18 @@ describe("making a message", () => {
 		const summary = said(reply.embeds?.[0]);
 		expect(summary).toContain("New message");
 		expect(summary).toContain("Nothing is saved until you press **Save**.");
-		expect(summary).toContain("**#general** · first post **Wed 14 Oct 2026, 19:00**");
-		// Name is filled like the preview so it doesn't look like a different message (#242).
-		expect(summary).toContain("Name: Pizza on Wednesday 14 October 2026 ({{unknown}})");
+		expect(summary).toContain("Would post once on **Wed 14 Oct 2026, 19:00** in #general");
+		expect(summary).toContain("Content: Pizza on {{day}} {{date}} ({{unknown}})");
 		expect(summary).toContain("with dates filled in");
-		expect(labels(reply)).toEqual(["Mention someone…", "Save", "Edit details", "Rename", "Cancel"]);
+		expect(labels(reply)).toEqual([
+			"Edit content",
+			"Edit timing",
+			"Edit channel",
+			"Mention someone…",
+			"Save",
+			"Rename",
+			"Cancel",
+		]);
 		expect(button(reply, "Save")?.disabled).toBeUndefined();
 		expect(store.all()).toEqual([]);
 	});
@@ -593,7 +735,7 @@ describe("making a message", () => {
 		expect(said(reply.embeds?.[0])).toContain(problem);
 		expect(reply.embeds?.[0]?.accent).toBe("warning");
 		expect(button(reply, "Save")?.disabled).toBe(true);
-		expect(button(reply, "Edit details")?.style).toBe("primary");
+		expect(button(reply, "Edit content")?.style).toBe("primary");
 		// Even if the button is used anyway, nothing is saved.
 		expect(said(replyOf(await click(reply, "Save")).embeds?.[0])).toContain(problem);
 		expect(store.all()).toEqual([]);
@@ -613,50 +755,71 @@ describe("making a message", () => {
 		expect(button(reply, "Save")?.disabled).toBe(true);
 	});
 
-	it("reopens the form with what was typed, to fix it", async () => {
+	it("reopens the section forms with what was typed, to fix it", async () => {
 		const { draftMessage, click } = setup();
 		const reply = replyOf(await draftMessage({ when: "someday", repeat: "monthly", text: "Hi" }));
-		const form = formOf(await click(reply, "Edit details"));
-		expect(form.fields).toEqual(
-			expect.arrayContaining([
-				expect.objectContaining({ name: "channel", value: CHANNEL }),
-				expect.objectContaining({ name: "when", value: "someday" }),
-				expect.objectContaining({ name: "text", value: "Hi" }),
-			]),
+		expect(said(reply.embeds?.[0])).toContain(SCHEDULE_MESSAGES.badMonthDay);
+		expect(formOf(await click(reply, "Edit channel")).fields).toEqual(
+			expect.arrayContaining([expect.objectContaining({ name: "channel", value: CHANNEL })]),
 		);
-		const repeat = form.fields.find((f) => f.name === "repeat");
-		expect(repeat?.kind === "radio" && repeat.options.find((o) => o.selected)?.value).toBe(
-			"monthly",
+		expect(formOf(await click(reply, "Edit content")).fields).toEqual(
+			expect.arrayContaining([expect.objectContaining({ name: "text", value: "Hi" })]),
+		);
+		const pick = replyOf(await click(reply, "Edit timing"));
+		expect(button(pick, "Monthly")?.style).toBe("primary");
+		const form = formOf(await click(pick, "Monthly"));
+		expect(form.fields).toEqual(
+			expect.arrayContaining([expect.objectContaining({ name: "when", value: "someday" })]),
 		);
 	});
 
-	it("offers days for a weekly repeat, starting on the first post's day", async () => {
+	it("takes weekly days and a time, with no separate date that can disagree", async () => {
 		const { draftMessage, click, submit, store } = setup();
 		const reply = replyOf(await draftMessage({ repeat: "weekly" }));
-		const days = selectOf(reply, "Which days?");
-		expect(days?.options.filter((o) => o.selected).map((o) => o.value)).toEqual(["wed"]);
-		expect(days?.max).toBe(7);
-		const changed = replyOf(await click(reply, "Which days?", ["wed", "sat"]));
-		expect(said(changed.embeds?.[0])).toContain("weekly on Wednesday and Saturday");
-		// Back to once: the days go.
-		const form = formOf(await click(changed, "Edit details"));
-		const once = replyOf(await submit(form, { when: "wed 19:00", repeat: "once", text: "x" }));
-		expect(selectOf(once, "Which days?")).toBeUndefined();
-		const fortnightly = replyOf(
-			await submit(formOf(await click(once, "Edit details")), {
+		expect(said(reply.embeds?.[0])).toContain(
+			"Would post every Wednesday at **19:00** in #general, next on **Wed 14 Oct**",
+		);
+		const pick = replyOf(await click(reply, "Edit timing"));
+		const form = formOf(await click(pick, "Weekly"));
+		const days = form.fields.find((f) => f.name === "days");
+		expect(
+			days?.kind === "checkboxes" && days.options.filter((o) => o.selected).map((o) => o.value),
+		).toEqual(["wed"]);
+		const changed = replyOf(await submit(form, { days: "wed, sat", time: "19:00" }));
+		expect(said(changed.embeds?.[0])).toContain("every Wednesday and Saturday");
+		const once = replyOf(
+			await submit(formOf(await click(replyOf(await click(changed, "Edit timing")), "Once")), {
 				when: "wed 19:00",
-				repeat: "fortnightly",
-				text: "x",
 			}),
 		);
-		expect(said(fortnightly.embeds?.[0])).toContain("every 2 weeks on Wednesday");
+		expect(said(once.embeds?.[0])).toContain("Would post once on **Wed 14 Oct 2026, 19:00**");
+		const fortnightly = replyOf(
+			await submit(
+				formOf(await click(replyOf(await click(once, "Edit timing")), "Every 2 weeks")),
+				{ days: "wed", time: "19:00" },
+			),
+		);
+		expect(said(fortnightly.embeds?.[0])).toContain("every other week on Wednesday");
 		await click(fortnightly, "Save");
 		expect(store.all()[0]?.recurrence).toEqual({ kind: "weekly", everyWeeks: 2, days: ["wed"] });
 	});
 
+	it("derives a weekly Friday 08:00 start from days and time alone", async () => {
+		const { draftMessage, click, store } = setup();
+		const reply = replyOf(await draftMessage({ days: "fri", time: "08:00", repeat: "weekly" }));
+		expect(said(reply.embeds?.[0])).toContain(
+			"Would post every Friday at **08:00** in #general, next on **Fri 16 Oct**",
+		);
+		await click(reply, "Save");
+		expect(store.all()[0]).toMatchObject({
+			start: "2026-10-16T08:00",
+			recurrence: { kind: "weekly", everyWeeks: 1, days: ["fri"] },
+		});
+	});
+
 	it.each([
 		["monthly", { kind: "monthly", everyMonths: 1 }, "monthly on the 14th"],
-		["every-2-months", { kind: "monthly", everyMonths: 2 }, "every 2 months on the 14th"],
+		["every-2-months", { kind: "monthly", everyMonths: 2 }, "every other month on the 14th"],
 	])("repeats %s, and opens an edit on the same choice", async (repeat, recurrence, shown) => {
 		const { draftMessage, click, panel, store } = setup();
 		const reply = replyOf(await draftMessage({ repeat }));
@@ -664,15 +827,27 @@ describe("making a message", () => {
 		await click(reply, "Save");
 		const saved = store.all()[0] as Schedule;
 		expect(saved.recurrence).toEqual(recurrence);
-		const form = formOf(await click(replyOf(await panel(saved.id)), "Edit"));
-		const radio = form.fields.find((f) => f.name === "repeat");
-		expect(radio?.kind === "radio" && radio.options.find((o) => o.selected)?.value).toBe(repeat);
+		const draft = replyOf(await click(replyOf(await panel(saved.id)), "Edit"));
+		expect(draft.embeds?.[0]?.title).toBe(`Changes to ${saved.name}`);
+		const pick = replyOf(await click(draft, "Edit timing"));
+		expect(button(pick, repeat === "monthly" ? "Monthly" : "Every 2 months")?.style).toBe(
+			"primary",
+		);
 	});
 
 	it("refuses a days choice it can't read", async () => {
-		const { draftMessage, act } = setup();
+		const { draftMessage, click, act } = setup();
 		const reply = replyOf(await draftMessage({ repeat: "weekly" }));
-		const draft = selectOf(reply, "Which days?")?.call.args?.draft as string;
+		const draft = button(reply, "Rename")?.call.args?.draft as string;
+		const pick = replyOf(await click(reply, "Edit timing"));
+		const form = formOf(await click(pick, "Weekly"));
+		expect(
+			await act(form.submit.action, { draft, repeat: "weekly", days: "funday", time: "19:00" }),
+		).toEqual({
+			kind: "refused",
+			reply: { text: SCHEDULE_MESSAGES.needDays, private: true },
+			problem: true,
+		});
 		expect(await act(ACTIONS.days, { draft, days: "funday" })).toEqual({
 			kind: "refused",
 			reply: { text: "Choose at least one day.", private: true },
@@ -706,11 +881,13 @@ describe("making a message", () => {
 		expect(button(withEveryone, "Save")?.disabled).toBeUndefined();
 		// Move to a channel where they can't mention everyone
 		const moved = replyOf(
-			await submit(formOf(await click(withEveryone, "Edit details")), {
-				when: "wed 19:00",
-				repeat: "once",
-				text: "Hi @everyone",
-			}),
+			await submit(
+				formOf(await click(withEveryone, "Edit channel")),
+				{},
+				{
+					channel: channel({ canMentionEveryone: false }),
+				},
+			),
 		);
 		expect(said(moved.embeds?.[0])).toContain(SCHEDULE_MESSAGES.cantMentionEveryone);
 		expect(button(moved, "Save")?.disabled).toBe(true);
@@ -724,10 +901,11 @@ describe("making a message", () => {
 		const named = replyOf(
 			await act(form.submit.action, { ...(form.submit.args as object), name: "Pizza" } as never),
 		);
-		expect(said(named.embeds?.[0])).toContain("Name: Pizza");
 		expect(formOf(await click(named, "Rename")).fields[0]).toMatchObject({ value: "Pizza" });
 		const cleared = replyOf(await act(form.submit.action, form.submit.args as never));
-		expect(said(cleared.embeds?.[0])).toContain("Name: Pizza night tonight!");
+		expect(formOf(await click(cleared, "Rename")).fields[0]).not.toEqual(
+			expect.objectContaining({ value: "Pizza" }),
+		);
 		await click(named, "Save");
 		expect(store.all()[0]?.name).toBe("Pizza night tonight!");
 	});
@@ -808,32 +986,30 @@ describe("mentioning someone in a message", () => {
 });
 
 describe("making a poll", () => {
-	it("asks for the question and answers on the form", async () => {
-		const { newForm } = setup();
-		const form = await newForm("poll");
-		expect(form.title).toBe("New poll");
-		expect(form.fields.map((f) => f.name)).toEqual([
-			"channel",
-			"when",
-			"repeat",
-			"question",
-			"answers",
-		]);
+	it("asks for the question and answers on Edit content", async () => {
+		const { openDraft, click } = setup();
+		const draft = await openDraft("poll");
+		expect(draft.embeds?.[0]?.title).toBe("New poll");
+		expect(labels(draft)).toContain("Poll options");
+		const form = formOf(await click(draft, "Edit content"));
+		expect(form.fields.map((f) => f.name)).toEqual(["question", "answers"]);
 	});
 
 	it("shows the poll, a day and one answer by default, and saves the chosen settings", async () => {
-		const { draftPoll, click, store } = setup();
+		const { draftPoll, click, pollOptions, backToDraft, store } = setup();
 		const reply = replyOf(await draftPoll({ question: "Coming on {{date}}?" }));
 		expect(reply.text).toBeUndefined();
 		expect(said(reply.embeds?.[1])).toContain("🗳 Coming on 14 October 2026?");
 		expect(said(reply.embeds?.[0])).toContain("A poll open for 1 day, one answer each");
-		const duration = selectOf(reply, "How long can people vote?");
+		const options = await pollOptions(reply);
+		const duration = selectOf(options, "How long can people vote?");
 		expect(duration?.options.find((o) => o.selected)?.value).toBe("1 day");
-		const longer = replyOf(await click(reply, "How long can people vote?", ["3 days"]));
+		const longer = replyOf(await click(options, "How long can people vote?", ["3 days"]));
 		const several = replyOf(await click(longer, "Several answers"));
-		expect(said(several.embeds?.[0])).toContain("A poll open for 3 days, several answers allowed");
 		expect(labels(several)).toContain("Several answers: on");
-		await click(several, "Save");
+		const ready = await backToDraft(several);
+		expect(said(ready.embeds?.[0])).toContain("A poll open for 3 days, several answers allowed");
+		await click(ready, "Save");
 		expect(store.all()[0]?.post).toEqual({
 			kind: "poll",
 			question: "Coming on {{date}}?",
@@ -856,15 +1032,20 @@ describe("making a poll", () => {
 	});
 
 	it("fits every row Discord allows, even weekly", async () => {
-		const { draftPoll } = setup();
+		const { draftPoll, pollOptions } = setup();
 		const reply = replyOf(await draftPoll({ repeat: "weekly" }));
-		expect(reply.controls).toHaveLength(4);
+		expect(reply.controls?.length).toBeLessThanOrEqual(5);
+		expect((await pollOptions(reply)).controls?.length).toBeLessThanOrEqual(5);
 	});
 });
 
 describe("poll reminders", () => {
-	const remindersOf = async (ctx: ReturnType<typeof setup>, reply: Reply) =>
-		formOf(await ctx.click(reply, "Reminders"));
+	const remindersOf = async (ctx: ReturnType<typeof setup>, reply: Reply) => {
+		const options = labels(reply).includes("Poll options")
+			? replyOf(await ctx.click(reply, "Poll options"))
+			: reply;
+		return formOf(await ctx.click(options, "Reminders"));
+	};
 	const remind = (
 		ctx: ReturnType<typeof setup>,
 		form: Form,
@@ -884,9 +1065,9 @@ describe("poll reminders", () => {
 	it("are off to begin with, and only offered on a poll", async () => {
 		const ctx = setup();
 		const poll = replyOf(await ctx.draftPoll());
-		expect(labels(poll)).toContain("Reminders: off");
 		expect(said(poll.embeds?.[0])).toContain("Reminders: None");
-		expect(labels(replyOf(await ctx.draftMessage()))).not.toContain("Reminders: off");
+		expect(labels(await ctx.pollOptions(poll))).toContain("Reminders: off");
+		expect(labels(replyOf(await ctx.draftMessage()))).not.toContain("Poll options");
 		const message = replyOf(await ctx.draftMessage());
 		const draft = button(message, "Rename")?.call.args?.draft as string;
 		expect(await ctx.act(ACTIONS.reminders, { draft })).toEqual({
@@ -908,15 +1089,16 @@ describe("poll reminders", () => {
 			await remind(ctx, form, { "remind-at": "6pm" }, channel({}, OTHER_CHANNEL)),
 		);
 		expect(labels(set)).toContain("Reminders: daily at 18:00");
-		expect(said(set.embeds?.[0])).toContain(
+		const draft = await ctx.backToDraft(set);
+		expect(said(draft.embeds?.[0])).toContain(
 			`Reminders: Every day at 18:00 (${AMS}) in #general, while the poll is open`,
 		);
-		const reopened = await remindersOf(ctx, set);
+		const reopened = await remindersOf(ctx, draft);
 		expect(reopened.fields).toEqual([
 			expect.objectContaining({ name: "remind-at", value: "6pm" }),
 			expect.objectContaining({ name: "remind-in", value: OTHER_CHANNEL }),
 		]);
-		const saved = replyOf(await ctx.click(set, "Save"));
+		const saved = replyOf(await ctx.click(await ctx.backToDraft(set), "Save"));
 		expect(ctx.store.all()[0]?.reminder).toEqual({
 			channelId: OTHER_CHANNEL,
 			channelName: "general",
@@ -946,12 +1128,13 @@ describe("poll reminders", () => {
 	])("explain %s on the draft", async (_, fields, ch, problem) => {
 		const ctx = setup();
 		const form = await remindersOf(ctx, replyOf(await ctx.draftPoll()));
-		const reply = replyOf(await remind(ctx, form, fields, ch));
+		const options = replyOf(await remind(ctx, form, fields, ch));
+		const reply = await ctx.backToDraft(options);
 		expect(said(reply.embeds?.[0])).toContain(problem);
-		expect(said(reply.embeds?.[0])).toContain("Reminders: Not set up yet");
+		expect(said(reply.embeds?.[0])).toMatch(/Reminders: Daily at /);
 		expect(button(reply, "Save")?.disabled).toBe(true);
 		if (fields["remind-at"] === "teatime")
-			expect(labels(reply)).toContain("Reminders: daily at teatime");
+			expect(labels(options)).toContain("Reminders: daily at teatime");
 	});
 
 	it("say why Pixel itself can't post a reminder there", async () => {
@@ -963,8 +1146,8 @@ describe("poll reminders", () => {
 					? { ok: false, problem: "it can't see the channel" }
 					: { ok: true, name: "general" },
 		);
-		const reply = replyOf(
-			await remind(ctx, form, { "remind-at": "18:00" }, channel({}, OTHER_CHANNEL)),
+		const reply = await ctx.backToDraft(
+			replyOf(await remind(ctx, form, { "remind-at": "18:00" }, channel({}, OTHER_CHANNEL))),
 		);
 		expect(said(reply.embeds?.[0])).toContain(
 			"I can't send reminders there: it can't see the channel.",
@@ -986,16 +1169,8 @@ describe("poll reminders", () => {
 		expect(said(replyOf(await ctx.panel(id)).embeds?.[0])).toContain(
 			"Reminders: Every day at 18:00 (Europe/Amsterdam) in #events, while the poll is open",
 		);
-		const form = formOf(await ctx.click(replyOf(await ctx.panel(id)), "Edit"));
-		const draft = replyOf(
-			await ctx.submit(form, {
-				when: "14 oct 2026 19:00",
-				repeat: "once",
-				question: "New?",
-				answers: "a\nb",
-			}),
-		);
-		expect(labels(draft)).toContain("Reminders: daily at 18:00");
+		const draft = replyOf(await ctx.click(replyOf(await ctx.panel(id)), "Edit"));
+		expect(labels(await ctx.pollOptions(draft))).toContain("Reminders: daily at 18:00");
 		// Unchanged, so the person isn't checked again; Pixel still is.
 		await ctx.click(draft, "Save");
 		expect(ctx.store.get(id)?.reminder).toEqual({
@@ -1003,24 +1178,21 @@ describe("poll reminders", () => {
 			channelName: "general",
 			at: "18:00",
 		});
-		const again = replyOf(
-			await ctx.submit(formOf(await ctx.click(replyOf(await ctx.panel(id)), "Edit")), {
-				when: "14 oct 2026 19:00",
-				repeat: "once",
-				question: "New?",
-				answers: "a\nb",
-			}),
-		);
+		const again = replyOf(await ctx.click(replyOf(await ctx.panel(id)), "Edit"));
 		const off = replyOf(await remind(ctx, await remindersOf(ctx, again), {}));
 		expect(labels(off)).toContain("Reminders: off");
-		await ctx.click(off, "Save");
+		await ctx.click(await ctx.backToDraft(off), "Save");
 		expect(ctx.store.get(id)?.reminder).toBeUndefined();
 	});
 });
 
 describe("attendance polls", () => {
-	const resultsOf = async (ctx: ReturnType<typeof setup>, reply: Reply) =>
-		formOf(await ctx.click(reply, "Results"));
+	const resultsOf = async (ctx: ReturnType<typeof setup>, reply: Reply) => {
+		const options = labels(reply).includes("Poll options")
+			? replyOf(await ctx.click(reply, "Poll options"))
+			: reply;
+		return formOf(await ctx.click(options, "Results"));
+	};
 	const setResults = (
 		ctx: ReturnType<typeof setup>,
 		form: Form,
@@ -1037,24 +1209,41 @@ describe("attendance polls", () => {
 			ch ? { channels: { "results-in": ch } } : {},
 		);
 
-	it("ask for the question and up to five answers on the form", async () => {
-		const { newForm } = setup();
-		const form = await newForm("attendance");
-		expect(form.title).toBe("New attendance poll");
-		expect(form.fields.map((f) => f.name)).toEqual([
-			"channel",
-			"when",
-			"repeat",
-			"question",
-			"answers",
-		]);
+	it("ask for the question and up to five answers on Edit content", async () => {
+		const { openDraft, click } = setup();
+		const draft = await openDraft("attendance");
+		expect(draft.embeds?.[0]?.title).toBe("New attendance poll");
+		expect(labels(draft)).toEqual(
+			expect.arrayContaining(["Weeknight (Mon→Wed)", "Weekend (Fri→Sun)"]),
+		);
+		const form = formOf(await click(draft, "Edit content"));
+		expect(form.fields.map((f) => f.name)).toEqual(["question", "answers"]);
 		expect(form.fields.find((f) => f.name === "answers")?.label).toBe(
 			"Answers, one per line (1 to 5)",
 		);
 	});
 
+	it("apply a weeknight preset, and finish reminder channels once one is picked", async () => {
+		const { openDraft, click, setChannel, setContent, store } = setup();
+		let draft = await openDraft("attendance");
+		draft = replyOf(await click(draft, "Weeknight (Mon→Wed)"));
+		expect(said(draft.embeds?.[0])).toContain("Applied **Weeknight (Mon→Wed)**");
+		expect(said(draft.embeds?.[0])).toContain("Every Monday at 09:00");
+		draft = await setChannel(draft);
+		expect(said(draft.embeds?.[0])).toContain("Reminders: Every day at 12:00");
+		draft = await setContent(draft, { question: "Who's coming?", answers: "Coming\nNot coming" });
+		await click(draft, "Save");
+		expect(store.all()[0]).toMatchObject({
+			start: "2026-10-19T09:00",
+			recurrence: { kind: "weekly", everyWeeks: 1, days: ["mon"] },
+			reminder: { at: "12:00" },
+			results: { statusAt: "17:00" },
+			post: { kind: "attendance", closeAt: { weekday: "wed", time: "17:00" } },
+		});
+	});
+
 	it("count the first answer as coming until told otherwise, and show the buttons it will have", async () => {
-		const { draftAttendance } = setup();
+		const { draftAttendance, pollOptions } = setup();
 		const reply = replyOf(await draftAttendance());
 		expect(said(reply.embeds?.[0])).toContain(
 			"An attendance poll open for 1 day, counting “Coming” as coming",
@@ -1062,21 +1251,27 @@ describe("attendance polls", () => {
 		expect(said(reply.embeds?.[0])).toContain("Results: None: the totals show on the poll only");
 		expect(said(reply.embeds?.[1])).toContain("🙋 Who's coming on Wednesday?");
 		expect(said(reply.embeds?.[1])).toContain("• Coming (counts as coming)\n• Not coming");
-		const counting = selectOf(reply, "Which answers count as coming?");
+		const options = await pollOptions(reply);
+		const counting = selectOf(options, "Which answers count as coming?");
 		expect(counting?.options.map((o) => [o.value, o.selected ?? false])).toEqual([
 			["0", true],
 			["1", false],
 		]);
-		expect(labels(reply)).toEqual(expect.arrayContaining(["Reminders: off", "Results: off"]));
+		expect(labels(options)).toEqual(expect.arrayContaining(["Reminders: off", "Results: off"]));
 		expect(labels(reply)).not.toContain("Several answers: off");
 	});
 
 	it("save which answers count, how long it's open and where the results go", async () => {
 		const ctx = setup();
 		const draft = replyOf(await ctx.draftAttendance({ answers: "Coming\nMaybe\nNot coming" }));
-		const counting = replyOf(await ctx.click(draft, "Which answers count as coming?", ["0", "1"]));
-		expect(said(counting.embeds?.[0])).toContain("counting “Coming” and “Maybe” as coming");
+		const options = await ctx.pollOptions(draft);
+		const counting = replyOf(
+			await ctx.click(options, "Which answers count as coming?", ["0", "1"]),
+		);
 		const longer = replyOf(await ctx.click(counting, "How long can people vote?", ["8 hours"]));
+		expect(said((await ctx.backToDraft(longer)).embeds?.[0])).toContain(
+			"counting “Coming” and “Maybe” as coming",
+		);
 		const form = await resultsOf(ctx, longer);
 		expect(form.title).toBe("Results");
 		expect(form.fields.map((f) => [f.kind, f.name, f.required])).toEqual([
@@ -1089,7 +1284,7 @@ describe("attendance polls", () => {
 			await setResults(ctx, form, { "status-at": "5pm" }, channel({}, OTHER_CHANNEL)),
 		);
 		expect(labels(set)).toContain("Results: in #events");
-		expect(said(set.embeds?.[0])).toContain(
+		expect(said((await ctx.backToDraft(set)).embeds?.[0])).toContain(
 			`Results: In #general: the totals so far at 17:00 (${AMS}) on the day it closes, and when it closes`,
 		);
 		const reopened = await resultsOf(ctx, set);
@@ -1099,7 +1294,7 @@ describe("attendance polls", () => {
 			expect.not.objectContaining({ value: expect.anything() }),
 			expect.not.objectContaining({ value: expect.anything() }),
 		]);
-		const saved = replyOf(await ctx.click(set, "Save"));
+		const saved = replyOf(await ctx.click(await ctx.backToDraft(set), "Save"));
 		expect(said(saved.embeds?.[0])).toContain("Results: In #general: the totals so far at 17:00");
 		const [schedule] = ctx.store.all();
 		expect(schedule?.post).toEqual({
@@ -1133,8 +1328,10 @@ describe("attendance polls", () => {
 				channel({}, OTHER_CHANNEL),
 			),
 		);
-		expect(said(set.embeds?.[0])).toContain("Results: In #general, when it closes");
-		await ctx.click(set, "Save");
+		expect(said((await ctx.backToDraft(set)).embeds?.[0])).toContain(
+			"Results: In #general, when it closes",
+		);
+		await ctx.click(await ctx.backToDraft(set), "Save");
 		expect(ctx.store.all()[0]?.results).toEqual({
 			channelId: OTHER_CHANNEL,
 			channelName: "general",
@@ -1169,7 +1366,7 @@ describe("attendance polls", () => {
 	])("explain %s in Results on the draft", async (_, fields, ch, problem) => {
 		const ctx = setup();
 		const form = await resultsOf(ctx, replyOf(await ctx.draftAttendance()));
-		const reply = replyOf(await setResults(ctx, form, fields, ch));
+		const reply = await ctx.backToDraft(replyOf(await setResults(ctx, form, fields, ch)));
 		expect(said(reply.embeds?.[0])).toContain(problem);
 		expect(said(reply.embeds?.[0])).toContain("Results: Not set up yet");
 		expect(button(reply, "Save")?.disabled).toBe(true);
@@ -1184,7 +1381,9 @@ describe("attendance polls", () => {
 					? { ok: false, problem: "it can't see the channel" }
 					: { ok: true, name: "general" },
 		);
-		const reply = replyOf(await setResults(ctx, form, {}, channel({}, OTHER_CHANNEL)));
+		const reply = await ctx.backToDraft(
+			replyOf(await setResults(ctx, form, {}, channel({}, OTHER_CHANNEL))),
+		);
 		expect(said(reply.embeds?.[0])).toContain(
 			"I can't post results there: it can't see the channel.",
 		);
@@ -1195,10 +1394,10 @@ describe("attendance polls", () => {
 		["six answers", "a\nb\nc\nd\ne\nf", /1 to 5 different answers/],
 		["a long answer", "x".repeat(41), /at most 40 characters/],
 	])("explain %s in the draft", async (_, answers, problem) => {
-		const { draftAttendance } = setup();
+		const { draftAttendance, pollOptions } = setup();
 		const reply = replyOf(await draftAttendance({ answers }));
 		expect(said(reply.embeds?.[0])).toMatch(problem);
-		expect(selectOf(reply, "Which answers count as coming?")).toBeUndefined();
+		expect(selectOf(await pollOptions(reply), "Which answers count as coming?")).toBeUndefined();
 		expect(button(reply, "Save")?.disabled).toBe(true);
 	});
 
@@ -1216,7 +1415,7 @@ describe("attendance polls", () => {
 	it("let the creator pick each answer's button colour", async () => {
 		const ctx = setup();
 		const draft = replyOf(await ctx.draftAttendance({ answers: "Coming\nMaybe\nNot coming" }));
-		const form = formOf(await ctx.click(draft, "Colours: all grey"));
+		const form = formOf(await ctx.click(await ctx.pollOptions(draft), "Colours: all grey"));
 		expect(form.title).toBe("Button colours");
 		expect(
 			form.fields.map((f) => [
@@ -1247,7 +1446,7 @@ describe("attendance polls", () => {
 			}),
 		);
 		expect(labels(set)).toContain("Colours: green, blue, red");
-		expect(said(set.embeds?.[1])).toContain(
+		expect(said((await ctx.backToDraft(set)).embeds?.[1])).toContain(
 			"• Coming (green, counts as coming)\n• Maybe (blue)\n• Not coming (red)",
 		);
 		const reopened = formOf(await ctx.click(set, "Colours: green, blue, red"));
@@ -1256,7 +1455,7 @@ describe("attendance polls", () => {
 				f.kind === "radio" ? f.options.find((o) => o.selected)?.value : undefined,
 			),
 		).toEqual(["green", "blue", "red"]);
-		await ctx.click(set, "Save");
+		await ctx.click(await ctx.backToDraft(set), "Save");
 		expect(ctx.store.all()[0]?.post).toEqual(
 			expect.objectContaining({
 				answers: [
@@ -1275,7 +1474,7 @@ describe("attendance polls", () => {
 	it("keep a colour when what's sent isn't one, and leave grey answers without one", async () => {
 		const ctx = setup();
 		const draft = replyOf(await ctx.draftAttendance());
-		const form = formOf(await ctx.click(draft, "Colours: all grey"));
+		const form = formOf(await ctx.click(await ctx.pollOptions(draft), "Colours: all grey"));
 		const set = replyOf(
 			await ctx.act(form.submit.action, {
 				...(form.submit.args as Record<string, string>),
@@ -1284,7 +1483,7 @@ describe("attendance polls", () => {
 			}),
 		);
 		expect(labels(set)).toContain("Colours: grey, red");
-		await ctx.click(set, "Save");
+		await ctx.click(await ctx.backToDraft(set), "Save");
 		expect(ctx.store.all()[0]?.post).toEqual(
 			expect.objectContaining({
 				answers: [
@@ -1369,24 +1568,17 @@ describe("attendance polls", () => {
 		const shown = replyOf(await ctx.panel(id));
 		expect(shown.embeds?.[0]?.title).toBe("🙋 Pizza");
 		expect(said(shown.embeds?.[0])).toContain("Results: In #events, when it closes");
-		const form = formOf(await ctx.click(shown, "Edit"));
-		expect(form.title).toBe("Edit attendance poll");
-		expect(form.fields.find((f) => f.name === "answers")).toEqual(
-			expect.objectContaining({ value: "a\nb" }),
-		);
-		const draft = replyOf(
-			await ctx.submit(form, {
-				when: "14 oct 2026 19:00",
-				repeat: "once",
-				question: "Q?",
-				answers: "a\nb",
-			}),
-		);
+		const draft = replyOf(await ctx.click(shown, "Edit"));
+		expect(draft.embeds?.[0]?.title).toBe("Changes to Pizza");
 		expect(
-			selectOf(draft, "Which answers count as coming?")?.options.find((o) => o.selected)?.value,
+			formOf(await ctx.click(draft, "Edit content")).fields.find((f) => f.name === "answers"),
+		).toEqual(expect.objectContaining({ value: "a\nb" }));
+		const options = await ctx.pollOptions(draft);
+		expect(
+			selectOf(options, "Which answers count as coming?")?.options.find((o) => o.selected)?.value,
 		).toBe("1");
-		expect(labels(draft)).toContain("Results: in #events");
-		expect(labels(draft)).toContain("Colours: grey, green");
+		expect(labels(options)).toContain("Results: in #events");
+		expect(labels(options)).toContain("Colours: grey, green");
 		await ctx.click(draft, "Save");
 		expect(ctx.store.get(id)?.post).toEqual(
 			expect.objectContaining({
@@ -1415,7 +1607,9 @@ describe("a schedule's panel", () => {
 		const reply = replyOf(await panel(id));
 		expect(reply.text).toBe("Pizza on 14 October 2026");
 		const summary = said(reply.embeds?.[0]);
-		expect(summary).toContain("Next post: **Wed 14 Oct 2026, 19:00**");
+		expect(summary).toContain(
+			"Posts every Wednesday at **19:00** in #general, next on **Wed 14 Oct**",
+		);
 		expect(summary).toContain("Made by you.");
 		expect(summary).toContain("Repeats: Weekly on Wednesday");
 		expect(summary).toContain("Wed 21 Oct 2026, 19:00");
@@ -1567,12 +1761,14 @@ describe("pausing, resuming and deleting", () => {
 		const { store, panel, click, submit, poster } = setup();
 		const { id } = add(store);
 		const detail = replyOf(await panel(id));
-		const form = formOf(await click(detail, "Edit"));
+		const editing = replyOf(await click(detail, "Edit"));
 		const draft = replyOf(
 			await submit(
-				form,
-				{ when: "wed 19:00", repeat: "once", text: "Pizza changed" },
-				{ channel: channel({}, OTHER_CHANNEL) },
+				formOf(await click(editing, "Edit channel")),
+				{},
+				{
+					channel: channel({}, OTHER_CHANNEL),
+				},
 			),
 		);
 		const confirm = replyOf(await click(detail, "Delete"));
@@ -1581,7 +1777,7 @@ describe("pausing, resuming and deleting", () => {
 		expect(labels(denied)).toEqual(["Delete", "← All schedules"]);
 		for (const label of ["Edit", "Pause"])
 			expect(replyOf(await click(detail, label))).toEqual(denied);
-		for (const label of ["Edit details", "Save", "Cancel"])
+		for (const label of ["Edit content", "Save", "Cancel"])
 			expect(replyOf(await click(draft, label))).toEqual(denied);
 		expect(store.get(id)).toMatchObject({ paused: false, channelId: CHANNEL });
 		expect(replyOf(await click(confirm, "Cancel"))).toEqual(denied);
@@ -1605,7 +1801,9 @@ describe("pausing, resuming and deleting", () => {
 		// Resumed from now on: the post missed while paused doesn't go out late.
 		const resumed = replyOf(await click(paused, "Resume"));
 		expect(said(resumed.embeds?.[0])).toContain("▶️ **Resumed.**");
-		expect(said(resumed.embeds?.[0])).toContain("Next post: **Wed 21 Oct 2026, 19:00**");
+		expect(said(resumed.embeds?.[0])).toContain(
+			"Posts every Wednesday at **19:00** in #general, next on **Wed 21 Oct**",
+		);
 		expect(store.get(id)).toMatchObject({ paused: false, lastRunAt: clock.now.toISOString() });
 		await tick();
 		expect(posted).toEqual([]);
@@ -1672,27 +1870,35 @@ describe("pausing, resuming and deleting", () => {
 });
 
 describe("editing", () => {
-	async function editForm(ctx: ReturnType<typeof setup>, id: string) {
-		return formOf(await ctx.click(replyOf(await ctx.panel(id)), "Edit"));
+	async function editDraft(ctx: ReturnType<typeof setup>, id: string) {
+		return replyOf(await ctx.click(replyOf(await ctx.panel(id)), "Edit"));
 	}
 
-	it("opens the form filled in with what's saved", async () => {
+	it("opens the draft filled in with what's saved", async () => {
 		const ctx = setup();
 		const { id } = add(ctx.store, {
 			recurrence: { kind: "weekly", everyWeeks: 2, days: ["wed", "sat"] },
 		});
-		const form = await editForm(ctx, id);
-		expect(form.title).toBe("Edit message");
-		expect(form.fields).toEqual(
+		const draft = await editDraft(ctx, id);
+		expect(draft.embeds?.[0]?.title).toBe("Changes to Pizza");
+		expect(said(draft.embeds?.[0])).toContain("every other week on Wednesday and Saturday");
+		expect(formOf(await ctx.click(draft, "Edit channel")).fields).toEqual(
+			expect.arrayContaining([expect.objectContaining({ name: "channel", value: CHANNEL })]),
+		);
+		expect(formOf(await ctx.click(draft, "Edit content")).fields).toEqual(
 			expect.arrayContaining([
-				expect.objectContaining({ name: "channel", value: CHANNEL }),
-				expect.objectContaining({ name: "when", value: "14 oct 2026 19:00" }),
 				expect.objectContaining({ name: "text", value: "Pizza night tonight!" }),
 			]),
 		);
-		const repeat = form.fields.find((f) => f.name === "repeat");
-		expect(repeat?.kind === "radio" && repeat.options.find((o) => o.selected)?.value).toBe(
-			"fortnightly",
+		const pick = replyOf(await ctx.click(draft, "Edit timing"));
+		expect(button(pick, "Every 2 weeks")?.style).toBe("primary");
+		const form = formOf(await ctx.click(pick, "Every 2 weeks"));
+		const days = form.fields.find((f) => f.name === "days");
+		expect(
+			days?.kind === "checkboxes" && days.options.filter((o) => o.selected).map((o) => o.value),
+		).toEqual(["wed", "sat"]);
+		expect(form.fields.find((f) => f.name === "time")).toEqual(
+			expect.objectContaining({ value: "19:00" }),
 		);
 	});
 
@@ -1702,14 +1908,14 @@ describe("editing", () => {
 			recurrence: { kind: "weekly", everyWeeks: 1, days: ["wed"] },
 			lastRunAt: "2026-10-07T17:00:00.000Z",
 		});
-		const form = await editForm(ctx, id);
+		const opened = await editDraft(ctx, id);
 		const draft = replyOf(
-			await ctx.submit(form, { when: "14 oct 2026 19:00", repeat: "weekly", text: "New text" }),
+			await ctx.submit(formOf(await ctx.click(opened, "Edit content")), { text: "New text" }),
 		);
 		// Custom name "Pizza" is kept; an auto-name would refresh from the new text (#242).
 		expect(draft.embeds?.[0]?.title).toBe("Changes to Pizza");
 		expect(said(draft.embeds?.[0])).toContain("Nothing is saved until you press **Save**.");
-		expect(said(draft.embeds?.[0])).toContain("next post **Wed 14 Oct 2026, 19:00**");
+		expect(said(draft.embeds?.[0])).toContain("next on **Wed 14 Oct**");
 		expect(ctx.store.get(id)?.post).toMatchObject({ text: "Pizza night tonight!" });
 		const saved = replyOf(await ctx.click(draft, "Save"));
 		expect(said(saved.embeds?.[0])).toContain("✅ **Saved.**");
@@ -1724,19 +1930,31 @@ describe("editing", () => {
 		);
 	});
 
+	it("keeps a migrated weekly start when timing is left alone", async () => {
+		const ctx = setup();
+		const { id } = add(ctx.store, {
+			start: "2026-10-17T08:00",
+			recurrence: { kind: "weekly", everyWeeks: 2, days: ["sat"] },
+			lastRunAt: "2026-10-17T06:00:00.000Z",
+		});
+		const draft = await editDraft(ctx, id);
+		await ctx.click(draft, "Save");
+		expect(ctx.store.get(id)).toMatchObject({
+			start: "2026-10-17T08:00",
+			recurrence: { kind: "weekly", everyWeeks: 2, days: ["sat"] },
+			lastRunAt: "2026-10-17T06:00:00.000Z",
+		});
+	});
+
 	it("refreshes an auto-name when the text changes, and keeps edit preview matching the saved view (#242)", async () => {
 		const ctx = setup();
 		const { id } = add(ctx.store, {
 			name: "On {{date}}",
 			post: { kind: "message", text: "On {{date}}" },
 		});
-		const form = await editForm(ctx, id);
+		const opened = await editDraft(ctx, id);
 		const draft = replyOf(
-			await ctx.submit(form, {
-				when: "14 oct 2026 19:00",
-				repeat: "once",
-				text: "Hello {{date}}",
-			}),
+			await ctx.submit(formOf(await ctx.click(opened, "Edit content")), { text: "Hello {{date}}" }),
 		);
 		expect(draft.text).toBe("Hello 14 October 2026");
 		expect(draft.embeds?.[0]?.title).toBe("Changes to Hello 14 October 2026");
@@ -1755,13 +1973,9 @@ describe("editing", () => {
 		const text = `Pizza <@${picked}>`;
 		// Name as cleanName made it before mention stripping landed.
 		const { id } = add(ctx.store, { name: text, post: { kind: "message", text } });
-		const form = await editForm(ctx, id);
+		const opened = await editDraft(ctx, id);
 		const draft = replyOf(
-			await ctx.submit(form, {
-				when: "14 oct 2026 19:00",
-				repeat: "once",
-				text: "Tacos tonight",
-			}),
+			await ctx.submit(formOf(await ctx.click(opened, "Edit content")), { text: "Tacos tonight" }),
 		);
 		await ctx.click(draft, "Save");
 		expect(ctx.store.get(id)).toMatchObject({
@@ -1773,14 +1987,9 @@ describe("editing", () => {
 	it("retimes from now when the time changes, and can move it to another channel", async () => {
 		const ctx = setup();
 		const { id } = add(ctx.store, { name: "Kept" });
-		const form = await editForm(ctx, id);
-		const draft = replyOf(
-			await ctx.submit(
-				form,
-				{ when: "fri 20:00", repeat: "once", text: "Pizza night tonight!" },
-				{ channel: channel({}, OTHER_CHANNEL) },
-			),
-		);
+		let draft = await editDraft(ctx, id);
+		draft = await ctx.setOnceTiming(draft, "fri 20:00");
+		draft = await ctx.setChannel(draft, channel({}, OTHER_CHANNEL));
 		await ctx.click(draft, "Save");
 		expect(ctx.store.get(id)).toMatchObject({
 			name: "Kept",
@@ -1793,13 +2002,7 @@ describe("editing", () => {
 	it("checks the channel again, for what the person may do there now", async () => {
 		const ctx = setup();
 		const { id } = add(ctx.store);
-		const draft = replyOf(
-			await ctx.submit(
-				await editForm(ctx, id),
-				{ when: "14 oct 2026 19:00", repeat: "once", text: "x" },
-				{ channel: channel({ canPost: false }) },
-			),
-		);
+		const draft = await ctx.setChannel(await editDraft(ctx, id), channel({ canPost: false }));
 		expect(said(draft.embeds?.[0])).toContain(SCHEDULE_MESSAGES.cantPost);
 		expect(button(draft, "Save")?.disabled).toBe(true);
 	});
@@ -1810,16 +2013,9 @@ describe("editing", () => {
 			start: "2026-10-05T19:00",
 			recurrence: { kind: "weekly", everyWeeks: 1, days: ["mon"] },
 		});
-		const form = await editForm(ctx, id);
-		const when = form.fields.find((f) => f.name === "when");
-		const draft = replyOf(
-			await ctx.submit(form, {
-				when: (when?.kind === "text" && when.value) || "",
-				repeat: "once",
-				text: "x",
-			}),
-		);
-		expect(said(draft.embeds?.[0])).toContain(SCHEDULE_MESSAGES.nothingLeft);
+		const draft = await ctx.setOnceTiming(await editDraft(ctx, id), "5 oct 2026 19:00");
+		expect(said(draft.embeds?.[0])).toMatch(/already passed|nothing to post/);
+		expect(button(draft, "Save")?.disabled).toBe(true);
 	});
 
 	it("edits a poll's question, answers and duration", async () => {
@@ -1833,24 +2029,23 @@ describe("editing", () => {
 				multiple: true,
 			},
 		});
-		const form = await editForm(ctx, id);
-		expect(form.fields).toEqual(
+		const opened = await editDraft(ctx, id);
+		expect(formOf(await ctx.click(opened, "Edit content")).fields).toEqual(
 			expect.arrayContaining([
 				expect.objectContaining({ name: "question", value: "Q?" }),
 				expect.objectContaining({ name: "answers", value: "a\nb" }),
 			]),
 		);
 		const draft = replyOf(
-			await ctx.submit(form, {
-				when: "14 oct 2026 19:00",
-				repeat: "once",
+			await ctx.submit(formOf(await ctx.click(opened, "Edit content")), {
 				question: "New?",
 				answers: "x\ny\nz",
 			}),
 		);
-		expect(labels(draft)).toContain("Several answers: on");
-		const longer = replyOf(await ctx.click(draft, "How long can people vote?", ["1 week"]));
-		await ctx.click(longer, "Save");
+		const options = await ctx.pollOptions(draft);
+		expect(labels(options)).toContain("Several answers: on");
+		const longer = replyOf(await ctx.click(options, "How long can people vote?", ["1 week"]));
+		await ctx.click(await ctx.backToDraft(longer), "Save");
 		expect(ctx.store.get(id)?.post).toEqual({
 			kind: "poll",
 			question: "New?",
@@ -1863,12 +2058,9 @@ describe("editing", () => {
 	it("cancels back to the schedule, unchanged", async () => {
 		const ctx = setup();
 		const { id } = add(ctx.store);
+		const opened = await editDraft(ctx, id);
 		const draft = replyOf(
-			await ctx.submit(await editForm(ctx, id), {
-				when: "14 oct 2026 19:00",
-				repeat: "once",
-				text: "Changed",
-			}),
+			await ctx.submit(formOf(await ctx.click(opened, "Edit content")), { text: "Changed" }),
 		);
 		const back = replyOf(await ctx.click(draft, "Cancel"));
 		expect(said(back.embeds?.[0])).toContain("Nothing was changed.");
@@ -1878,10 +2070,10 @@ describe("editing", () => {
 	it("explains when the schedule was deleted while it was being edited", async () => {
 		const ctx = setup();
 		const { id } = add(ctx.store);
-		const form = await editForm(ctx, id);
+		const opened = await editDraft(ctx, id);
 		ctx.store.remove(id);
 		const draft = replyOf(
-			await ctx.submit(form, { when: "14 oct 2026 19:00", repeat: "once", text: "x" }),
+			await ctx.submit(formOf(await ctx.click(opened, "Edit content")), { text: "x" }),
 		);
 		expect(said(draft.embeds?.[0])).toContain(SCHEDULE_MESSAGES.scheduleGone);
 		expect(said(replyOf(await ctx.click(draft, "Cancel")).embeds?.[0])).toContain(
@@ -1922,18 +2114,18 @@ describe("drafts", () => {
 	});
 
 	it("drop the least recently touched one at the cap, not one still being worked on", async () => {
-		const { newForm, draftMessage, act } = setup();
+		const { openDraft, draftMessage, act } = setup();
 		const kept = button(replyOf(await draftMessage()), "Rename")?.call.args as Record<
 			string,
 			string
 		>;
-		const idle = (await newForm("message")).submit.args as Record<string, string>;
-		for (let i = 0; i < 98; i++) await newForm("message");
+		const idle = button(await openDraft("message"), "Rename")?.call.args as Record<string, string>;
+		for (let i = 0; i < 98; i++) await openDraft("message");
 		// The first draft is touched, so the idle one is now the least recent.
 		await act(ACTIONS.renamed, { ...kept, name: "Kept" });
-		await newForm("message");
-		expect((await act(ACTIONS.details, kept)).kind).toBe("form");
-		expect(said(replyOf(await act(ACTIONS.details, idle)).embeds?.[0])).toContain(
+		await openDraft("message");
+		expect((await act(ACTIONS.content, kept)).kind).toBe("form");
+		expect(said(replyOf(await act(ACTIONS.content, idle)).embeds?.[0])).toContain(
 			SCHEDULE_MESSAGES.draftGone,
 		);
 	});
@@ -1958,12 +2150,10 @@ describe("drafts", () => {
 	});
 
 	it("are kept to a hundred, dropping the oldest", async () => {
-		const { newForm, act } = setup();
-		const first = await newForm("message");
-		for (let i = 0; i < 100; i++) await newForm("message");
-		const outcome = replyOf(
-			await act(ACTIONS.details, first.submit.args as Record<string, string>),
-		);
+		const { openDraft, act } = setup();
+		const first = button(await openDraft("message"), "Rename")?.call.args as Record<string, string>;
+		for (let i = 0; i < 100; i++) await openDraft("message");
+		const outcome = replyOf(await act(ACTIONS.content, first));
 		expect(said(outcome.embeds?.[0])).toContain(SCHEDULE_MESSAGES.draftGone);
 	});
 });

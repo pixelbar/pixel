@@ -9,6 +9,10 @@ Until 1.0.0, releases stay on 0.x: `Added` bumps minor, `Fixed`/`Changed` (and t
 
 ## [Unreleased]
 
+### Added
+
+- **/schedule redesign (#303):** one timing question at a time (once = date and time; weekly/fortnightly = days + time with no separate date; monthly = day-of-month + time), a plain summary line on drafts and saved schedules, one edit screen with Content / Timing / Channel (and Poll options), attendance presets (weeknight and weekend), and last delivery outcome in the list (posted, skipped, failed or paused). Existing `schedules.yaml` entries keep posting at the same times. Makes #301 impossible; draft PR #302's When/days sync is unnecessary. Part of #285 (list status); private missed-post DMs are still open there. `schedule.edited` logs include start, recurrence kind and days.
+
 ### Fixed
 
 - **Door control after a missing `home-switches.state`:** Pixel still starts with doors and the gate off (the deliberate fail-closed from #288), but now logs `home.kind_switch_missing` so operators can see why. `/park`'s `parking.gate_failed` log message matches the real reason (for example `off`) instead of always saying "not confirmed" (#299, Sentry PIXEL-2V).
