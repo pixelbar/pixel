@@ -15,6 +15,7 @@ Until 1.0.0, releases stay on 0.x: `Added` bumps minor, `Fixed`/`Changed` (and t
 
 ### Fixed
 
+- **/schedule monthly day-of-month and fortnightly phase (#304):** creating or editing a monthly (or every-2-months) schedule for the 31st in a shorter month no longer rewrites the start day to that month's last day, so later months still aim for the 31st (clamped only when posting). Changing only the time of a fortnightly or weekly schedule — or its days while keeping the same every-N-weeks interval — keeps the existing week phase instead of sliding onto the other weeks.
 - **Door control after a missing `home-switches.state`:** Pixel still starts with doors and the gate off (the deliberate fail-closed from #288), but now logs `home.kind_switch_missing` so operators can see why. `/park`'s `parking.gate_failed` log message matches the real reason (for example `off`) instead of always saying "not confirmed" (#299, Sentry PIXEL-2V).
 
 ### Changed

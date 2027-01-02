@@ -27,6 +27,7 @@ import {
 	nextOccurrence,
 	parseLocal,
 	type Recurrence,
+	toInstant,
 	toLocal,
 	WEEKDAY_NAMES,
 	WEEKDAYS,
@@ -1451,6 +1452,10 @@ export function createSchedulesFeature(deps: SchedulesDeps): Feature {
 		}
 		const { start, recurrence, post, channel, name, retimed, reminder, results } = ready;
 		if (draft.editing === undefined) {
+			// Monthly day-31 anchors may sit in an earlier month than the first
+			// post (so the intended day is kept). Count from now so that past
+			// anchor isn't treated as a missed occurrence.
+			const createdAt = now();
 			const schedule = deps.store.add({
 				name,
 				channelId: channel.id,
@@ -1460,8 +1465,8 @@ export function createSchedulesFeature(deps: SchedulesDeps): Feature {
 				recurrence,
 				paused: false,
 				createdBy: { ref: actorRef(ctx.principal), name: ctx.principal.displayName },
-				createdAt: now().toISOString(),
-				lastRunAt: null,
+				createdAt: createdAt.toISOString(),
+				lastRunAt: toInstant(start, zone) <= createdAt ? createdAt.toISOString() : null,
 				...(reminder ? { reminder } : {}),
 				...(results ? { results } : {}),
 			});

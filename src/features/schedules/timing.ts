@@ -29,7 +29,9 @@ import { fingerprintTiming } from "./summary.ts";
  * Once: a date and time. Weekly/fortnightly: days + a time of day (no separate
  * date that can contradict the days). Monthly: day-of-month + a time. When an
  * edit leaves timing alone, the saved start is kept so existing schedules keep
- * posting at the same times.
+ * posting at the same times. Time-only (and same-interval days) edits keep the
+ * week/month phase of `savedStart`; monthly start always stores the intended
+ * day-of-month, never a shorter month's clamped day (#304).
  */
 
 export type TimingResult = {
@@ -114,7 +116,18 @@ export function resolveTiming(
 		if (!days || days.length === 0) throw new UserFacingError(messages.needDays);
 		const clock = parseTimeOfDay(draft.time);
 		if (!clock) throw new UserFacingError(messages.badClock(zone));
-		const start = nextWeeklyStart(days, clock, now, zone);
+		const everyWeeks = draft.repeat === "weekly" ? 1 : 2;
+		// Keep the saved week (fortnight phase) when the interval stays the same —
+		// a time-only or days-only edit must not jump onto the other weeks.
+		const saved = draft.savedStart ? parseLocal(draft.savedStart) : undefined;
+		const keepWeekPhase =
+			schedule !== undefined &&
+			saved !== undefined &&
+			schedule.recurrence.kind === "weekly" &&
+			schedule.recurrence.everyWeeks === everyWeeks;
+		const start = keepWeekPhase
+			? { ...saved, hour: clock.hour, minute: clock.minute }
+			: nextWeeklyStart(days, clock, now, zone);
 		const recurrence = recurrenceFor(draft.repeat, start, days);
 		if (!schedule) return { start, recurrence, retimed: true };
 		assertHasNext({ ...schedule, start: formatLocal(start), recurrence }, zone, now, messages);
@@ -133,7 +146,18 @@ export function resolveTiming(
 	const clock = parseTimeOfDay(draft.time);
 	if (!clock) throw new UserFacingError(messages.badClock(zone));
 	const everyMonths = draft.repeat === "every-2-months" ? 2 : 1;
-	const start = nextMonthlyStart(day, clock, everyMonths, now, zone);
+	// Keep the intended day-of-month on the start anchor when only the clock
+	// changes (and the every-N-months phase). Re-picking the day recomputes.
+	const saved = draft.savedStart ? parseLocal(draft.savedStart) : undefined;
+	const keepMonthPhase =
+		schedule !== undefined &&
+		saved !== undefined &&
+		schedule.recurrence.kind === "monthly" &&
+		schedule.recurrence.everyMonths === everyMonths &&
+		saved.day === day;
+	const start = keepMonthPhase
+		? { ...saved, hour: clock.hour, minute: clock.minute }
+		: nextMonthlyStart(day, clock, everyMonths, now, zone);
 	const recurrence: Recurrence = { kind: "monthly", everyMonths };
 	if (!schedule) return { start, recurrence, retimed: true };
 	assertHasNext({ ...schedule, start: formatLocal(start), recurrence }, zone, now, messages);
@@ -177,6 +201,12 @@ export function nextWeeklyStart(
 	};
 }
 
+/**
+ * First future monthly occurrence, stored with the intended day-of-month as the
+ * start anchor (never the clamped shorter-month day). `nextOccurrence` clamps
+ * per month when posting; writing Feb 28 back as start would make every later
+ * month post on the 28th.
+ */
 export function nextMonthlyStart(
 	dayOfMonth: number,
 	clock: TimeOfDay,
@@ -187,20 +217,64 @@ export function nextMonthlyStart(
 	const local = toLocal(now, zone);
 	let year = local.year;
 	let month = local.month;
+	let first: LocalDateTime | undefined;
 	for (let i = 0; i < 6; i++) {
 		const day = Math.min(dayOfMonth, daysInMonth(year, month));
 		const at: LocalDateTime = { year, month, day, hour: clock.hour, minute: clock.minute };
-		if (toInstant(at, zone) > now) return at;
+		if (toInstant(at, zone) > now) {
+			first = at;
+			break;
+		}
 		month += everyMonths;
 		while (month > 12) {
 			month -= 12;
 			year++;
 		}
 	}
+	if (!first) {
+		return {
+			year: local.year,
+			month: local.month,
+			day: Math.min(dayOfMonth, daysInMonth(local.year, local.month)),
+			hour: clock.hour,
+			minute: clock.minute,
+		};
+	}
+	return monthlyDayAnchor(dayOfMonth, clock, everyMonths, first);
+}
+
+/**
+ * A valid calendar date whose `day` is the intended day-of-month, on the same
+ * everyMonths phase as `first` (stepping back through shorter months if needed).
+ */
+function monthlyDayAnchor(
+	dayOfMonth: number,
+	clock: TimeOfDay,
+	everyMonths: 1 | 2,
+	first: LocalDateTime,
+): LocalDateTime {
+	let year = first.year;
+	let month = first.month;
+	for (let i = 0; i < 24; i++) {
+		if (dayOfMonth <= daysInMonth(year, month)) {
+			return {
+				year,
+				month,
+				day: dayOfMonth,
+				hour: clock.hour,
+				minute: clock.minute,
+			};
+		}
+		month -= everyMonths;
+		while (month < 1) {
+			month += 12;
+			year--;
+		}
+	}
 	return {
-		year: local.year,
-		month: local.month,
-		day: Math.min(dayOfMonth, daysInMonth(local.year, local.month)),
+		year: first.year,
+		month: first.month,
+		day: Math.min(dayOfMonth, daysInMonth(first.year, first.month)),
 		hour: clock.hour,
 		minute: clock.minute,
 	};

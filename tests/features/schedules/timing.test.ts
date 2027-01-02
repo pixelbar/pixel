@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { formatLocal, parseLocal } from "../../../src/core/recurrence.ts";
+import {
+	formatLocal,
+	type LocalDateTime,
+	nextOccurrence,
+	parseLocal,
+	type Recurrence,
+	toLocal,
+} from "../../../src/core/recurrence.ts";
 import { timeOfDayRefusal, whenRefusal } from "../../../src/core/time-help.ts";
 import type { Draft } from "../../../src/features/schedules/drafts.ts";
 import {
@@ -15,6 +22,24 @@ import type { Schedule } from "../../../src/services/schedules.ts";
 const AMS = "Europe/Amsterdam";
 // Monday 12 October 2026, 10:00 Amsterdam
 const NOW = new Date("2026-10-12T08:00:00Z");
+
+/** Upcoming wall times in Amsterdam from `after`. */
+function series(
+	start: LocalDateTime,
+	recurrence: Recurrence,
+	after: Date,
+	count: number,
+): string[] {
+	const out: string[] = [];
+	let from = after;
+	for (let i = 0; i < count; i++) {
+		const next = nextOccurrence(start, recurrence, AMS, from);
+		if (!next) break;
+		out.push(formatLocal(toLocal(next, AMS)));
+		from = next;
+	}
+	return out;
+}
 
 const messages = {
 	badTime: (problem: Parameters<typeof whenRefusal>[0], zone: string) =>
@@ -84,6 +109,31 @@ describe("nextMonthlyStart / parseMonthDay", () => {
 		const start = nextMonthlyStart(14, { hour: 19, minute: 0 }, 1, NOW, AMS);
 		expect(formatLocal(start)).toBe("2026-10-14T19:00");
 	});
+
+	it("keeps day 31 as the start anchor when the first post falls in February (#304)", () => {
+		// Tuesday 10 February 2027, 12:00 Amsterdam — shorter month must not rewrite the day.
+		const feb = new Date("2027-02-10T11:00:00Z");
+		const start = nextMonthlyStart(31, { hour: 9, minute: 0 }, 1, feb, AMS);
+		expect(start.day).toBe(31);
+		expect(formatLocal(start)).toBe("2027-01-31T09:00");
+		expect(series(start, { kind: "monthly", everyMonths: 1 }, feb, 3)).toEqual([
+			"2027-02-28T09:00",
+			"2027-03-31T09:00",
+			"2027-04-30T09:00",
+		]);
+	});
+
+	it("keeps day 31 for every-2-months when the first post is in a short month", () => {
+		const feb = new Date("2027-02-10T11:00:00Z");
+		const start = nextMonthlyStart(31, { hour: 9, minute: 0 }, 2, feb, AMS);
+		expect(start.day).toBe(31);
+		expect(formatLocal(start)).toBe("2026-12-31T09:00");
+		expect(series(start, { kind: "monthly", everyMonths: 2 }, feb, 3)).toEqual([
+			"2027-02-28T09:00",
+			"2027-04-30T09:00",
+			"2027-06-30T09:00",
+		]);
+	});
 });
 
 describe("resolveTiming", () => {
@@ -134,7 +184,7 @@ describe("resolveTiming", () => {
 		expect(result.retimed).toBe(false);
 	});
 
-	it("recomputes start when weekly days change (makes #301 impossible)", () => {
+	it("keeps the week phase when weekly days change (makes #301 impossible)", () => {
 		const schedule = sampleSchedule({
 			start: "2026-10-17T08:00",
 			recurrence: { kind: "weekly", everyWeeks: 1, days: ["sat"] },
@@ -144,14 +194,14 @@ describe("resolveTiming", () => {
 			baseDraft({
 				...fields,
 				days: ["fri"],
-				// fingerprint no longer matches timingAsShown
 			}),
 			schedule,
 			NOW,
 			AMS,
 			messages,
 		);
-		expect(formatLocal(result.start)).toBe("2026-10-16T08:00");
+		// Same calendar start keeps week alignment; days alone change.
+		expect(formatLocal(result.start)).toBe("2026-10-17T08:00");
 		expect(result.recurrence).toEqual({ kind: "weekly", everyWeeks: 1, days: ["fri"] });
 		expect(result.retimed).toBe(true);
 	});
@@ -168,7 +218,7 @@ describe("resolveTiming", () => {
 		expect(result.recurrence).toEqual({ kind: "once" });
 	});
 
-	it("recomputes start when only the weekly time changes", () => {
+	it("keeps the calendar start when only the weekly time changes", () => {
 		const schedule = sampleSchedule({
 			start: "2026-10-17T08:00",
 			recurrence: { kind: "weekly", everyWeeks: 1, days: ["sat"] },
@@ -189,6 +239,120 @@ describe("resolveTiming", () => {
 		expect(result.retimed).toBe(true);
 	});
 
+	it("keeps fortnightly phase when only the time changes (#304)", () => {
+		// Fri 15 Jan 2027 start → due Fri 29 Jan and Fri 12 Feb. Mid-week time edit
+		// must not slip onto Fri 22 Jan / Fri 5 Feb.
+		const midWeek = new Date("2027-01-20T11:00:00Z");
+		const schedule = sampleSchedule({
+			start: "2027-01-15T08:00",
+			recurrence: { kind: "weekly", everyWeeks: 2, days: ["fri"] },
+			lastRunAt: "2027-01-15T07:00:00.000Z",
+		});
+		const fields = timingFieldsFrom(schedule);
+		const result = resolveTiming(
+			baseDraft({ ...fields, time: "19:00" }),
+			schedule,
+			midWeek,
+			AMS,
+			messages,
+		);
+		expect(formatLocal(result.start)).toBe("2027-01-15T19:00");
+		expect(result.retimed).toBe(true);
+		expect(series(result.start, result.recurrence, midWeek, 2)).toEqual([
+			"2027-01-29T19:00",
+			"2027-02-12T19:00",
+		]);
+	});
+
+	it("keeps fortnightly phase when days change", () => {
+		const midWeek = new Date("2027-01-20T11:00:00Z");
+		const schedule = sampleSchedule({
+			start: "2027-01-15T08:00",
+			recurrence: { kind: "weekly", everyWeeks: 2, days: ["fri"] },
+			lastRunAt: "2027-01-15T07:00:00.000Z",
+		});
+		const fields = timingFieldsFrom(schedule);
+		const result = resolveTiming(
+			baseDraft({ ...fields, days: ["thu", "fri"] }),
+			schedule,
+			midWeek,
+			AMS,
+			messages,
+		);
+		expect(formatLocal(result.start)).toBe("2027-01-15T08:00");
+		expect(series(result.start, result.recurrence, midWeek, 3)).toEqual([
+			"2027-01-28T08:00",
+			"2027-01-29T08:00",
+			"2027-02-11T08:00",
+		]);
+	});
+
+	it("keeps monthly day 31 when only the time changes in February (#304)", () => {
+		const feb = new Date("2027-02-10T11:00:00Z");
+		const schedule = sampleSchedule({
+			start: "2027-01-31T09:00",
+			recurrence: { kind: "monthly", everyMonths: 1 },
+			lastRunAt: "2027-01-31T08:00:00.000Z",
+		});
+		const fields = timingFieldsFrom(schedule);
+		expect(fields.when).toBe("31");
+		const result = resolveTiming(
+			baseDraft({ ...fields, time: "19:00" }),
+			schedule,
+			feb,
+			AMS,
+			messages,
+		);
+		expect(formatLocal(result.start)).toBe("2027-01-31T19:00");
+		expect(result.start.day).toBe(31);
+		expect(series(result.start, result.recurrence, feb, 2)).toEqual([
+			"2027-02-28T19:00",
+			"2027-03-31T19:00",
+		]);
+	});
+
+	it("keeps every-2-months phase when only the time changes", () => {
+		const feb = new Date("2027-02-10T11:00:00Z");
+		const schedule = sampleSchedule({
+			start: "2026-12-31T09:00",
+			recurrence: { kind: "monthly", everyMonths: 2 },
+			lastRunAt: "2026-12-31T08:00:00.000Z",
+		});
+		const fields = timingFieldsFrom(schedule);
+		const result = resolveTiming(
+			baseDraft({ ...fields, time: "18:30" }),
+			schedule,
+			feb,
+			AMS,
+			messages,
+		);
+		expect(formatLocal(result.start)).toBe("2026-12-31T18:30");
+		expect(series(result.start, result.recurrence, feb, 2)).toEqual([
+			"2027-02-28T18:30",
+			"2027-04-30T18:30",
+		]);
+	});
+
+	it("keeps the calendar day across a DST spring-forward on a time-only edit", () => {
+		// Sunday 28 March 2027 is the Amsterdam spring-forward. Edit mid-week.
+		const mid = new Date("2027-03-25T11:00:00Z");
+		const schedule = sampleSchedule({
+			start: "2027-03-21T08:00",
+			recurrence: { kind: "weekly", everyWeeks: 1, days: ["sun"] },
+			lastRunAt: "2027-03-21T07:00:00.000Z",
+		});
+		const fields = timingFieldsFrom(schedule);
+		const result = resolveTiming(
+			baseDraft({ ...fields, time: "09:00" }),
+			schedule,
+			mid,
+			AMS,
+			messages,
+		);
+		expect(formatLocal(result.start)).toBe("2027-03-21T09:00");
+		expect(series(result.start, result.recurrence, mid, 1)).toEqual(["2027-03-28T09:00"]);
+	});
+
 	it("reads monthly day-of-month plus a time", () => {
 		const result = resolveTiming(
 			baseDraft({ repeat: "monthly", when: "14", time: "19:00" }),
@@ -199,6 +363,19 @@ describe("resolveTiming", () => {
 		);
 		expect(formatLocal(result.start)).toBe("2026-10-14T19:00");
 		expect(result.recurrence).toEqual({ kind: "monthly", everyMonths: 1 });
+	});
+
+	it("stores day 31 (not Feb 28) when creating a monthly schedule in February", () => {
+		const feb = new Date("2027-02-10T11:00:00Z");
+		const result = resolveTiming(
+			baseDraft({ repeat: "monthly", when: "31", time: "09:00" }),
+			undefined,
+			feb,
+			AMS,
+			messages,
+		);
+		expect(result.start.day).toBe(31);
+		expect(formatLocal(result.start)).toBe("2027-01-31T09:00");
 	});
 });
 
