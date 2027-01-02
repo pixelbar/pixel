@@ -25,6 +25,7 @@ export const MAX_MESSAGE_LENGTH = 2000;
 export const MAX_POLL_QUESTION = 300;
 export const MAX_POLL_ANSWER = 55;
 export const MAX_POLL_ANSWERS = 10;
+export const MAX_POLL_HOURS = 32 * 24;
 /** An attendance poll's button label (Discord allows 80; this keeps them readable). */
 export const MAX_ATTENDANCE_LABEL = 40;
 /** A results template, before tokens are filled. */
@@ -128,7 +129,7 @@ const postSchema = z.discriminatedUnion("kind", [
 		kind: z.literal("poll"),
 		question: z.string().min(1).max(MAX_POLL_QUESTION),
 		answers: z.array(z.string().min(1).max(MAX_POLL_ANSWER)).min(2).max(MAX_POLL_ANSWERS),
-		durationHours: z.number().int().min(1).max(768),
+		durationHours: z.number().int().min(1).max(MAX_POLL_HOURS),
 		multiple: z.boolean(),
 	}),
 	z
@@ -148,7 +149,7 @@ const postSchema = z.discriminatedUnion("kind", [
 				.refine((answers) => answers.some((a) => a.counts), {
 					error: "at least one answer must count as coming",
 				}),
-			durationHours: z.number().int().min(1).max(768).optional(),
+			durationHours: z.number().int().min(1).max(MAX_POLL_HOURS).optional(),
 			closeAt: z
 				.strictObject({
 					weekday: z.enum(WEEKDAYS),

@@ -1,12 +1,5 @@
-import type { Weekday } from "../../core/recurrence.ts";
 import { DEFAULT_CLOSED_TEXT, DEFAULT_STATUS_TEXT } from "./attendance.ts";
 import type { Draft } from "./drafts.ts";
-
-/**
- * Sensible defaults for attendance polls (#303). Users can still change every
- * field afterwards. Resolve default destinations when the draft is evaluated
- * so picking a channel never re-applies timing or replaces custom settings.
- */
 
 export const ATTENDANCE_PRESETS = ["weeknight", "weekend"] as const;
 export type AttendancePreset = (typeof ATTENDANCE_PRESETS)[number];
@@ -16,65 +9,19 @@ export const PRESET_LABELS: Record<AttendancePreset, string> = {
 	weekend: "Weekend (Fri→Sun)",
 };
 
-type PresetTiming = {
-	repeat: "weekly";
-	days: readonly Weekday[];
-	time: string;
-	closeWeekday: Weekday;
-	closeTime: string;
-	remindAt: string;
-	statusAt: string;
-};
-
-const PRESETS: Record<AttendancePreset, PresetTiming> = {
-	weeknight: {
-		repeat: "weekly",
-		days: ["mon"],
-		time: "09:00",
-		closeWeekday: "wed",
-		closeTime: "17:00",
-		remindAt: "12:00",
-		statusAt: "16:00",
-	},
-	weekend: {
-		repeat: "weekly",
-		days: ["fri"],
-		time: "09:00",
-		closeWeekday: "sun",
-		closeTime: "17:00",
-		remindAt: "12:00",
-		statusAt: "16:00",
-	},
-};
-
-export function applyAttendancePreset(
-	draft: Draft,
+/** Presets prefill the same form. Follow-ups move with the poll until explicitly changed. */
+export function attendancePreset(
 	preset: AttendancePreset,
-): Partial<Omit<Draft, "id" | "owner">> {
-	const p = PRESETS[preset];
+): Pick<Draft, "when" | "closing" | "reminder" | "results"> {
 	return {
-		repeat: p.repeat,
-		days: [...p.days],
-		time: p.time,
-		when: "",
-		timingAsShown: undefined,
-		closeMode: "day-time",
-		closeWeekday: p.closeWeekday,
-		closeTime: p.closeTime,
-		reminder: { at: p.remindAt, channel: "post" },
+		when: preset === "weeknight" ? "Every Monday at 09:00" : "Every Friday at 09:00",
+		closing: preset === "weeknight" ? "Wednesday 17:00" : "Sunday 17:00",
+		reminder: { at: "12:00", channel: "post" },
 		results: {
-			at: p.statusAt,
-			statusText: draft.results?.statusText || DEFAULT_STATUS_TEXT,
-			closedText: draft.results?.closedText || DEFAULT_CLOSED_TEXT,
+			at: "16:00",
+			statusText: DEFAULT_STATUS_TEXT,
+			closedText: DEFAULT_CLOSED_TEXT,
 			channel: "post",
 		},
-		question: draft.question.trim() === "" ? "Who's coming?" : draft.question,
-		answers: draft.answers.trim() === "" ? "Coming\nNot coming" : draft.answers,
 	};
-}
-
-export function presetDescription(preset: AttendancePreset): string {
-	const p = PRESETS[preset];
-	const day = p.days[0] ?? "mon";
-	return `Post ${day} ${p.time}, remind daily at ${p.remindAt}, totals ${p.closeWeekday} ${p.statusAt}, close at ${p.closeTime}`;
 }

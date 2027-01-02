@@ -20,7 +20,7 @@ import {
 	type WhenProblem,
 } from "../../core/when.ts";
 import type { Schedule } from "../../services/schedules.ts";
-import type { Draft, Repeat } from "./drafts.ts";
+import type { Draft } from "./drafts.ts";
 import { fingerprintTiming } from "./summary.ts";
 
 /**
@@ -33,6 +33,15 @@ import { fingerprintTiming } from "./summary.ts";
  * week/month phase of `savedStart`; monthly start always stores the intended
  * day-of-month, never a shorter month's clamped day (#304).
  */
+
+type Repeat = "once" | "weekly" | "fortnightly" | "monthly" | "every-2-months";
+
+export type TimingFields = Pick<Draft, "timingAsShown" | "savedStart"> & {
+	repeat: Repeat;
+	when: string;
+	time: string;
+	days?: readonly Weekday[];
+};
 
 export type TimingResult = {
 	start: LocalDateTime;
@@ -63,7 +72,7 @@ export function recurrenceFor(
 }
 
 export function resolveTiming(
-	draft: Pick<Draft, "repeat" | "when" | "time" | "days" | "timingAsShown" | "savedStart">,
+	draft: TimingFields,
 	schedule: Schedule | undefined,
 	now: Date,
 	zone: string,
@@ -87,7 +96,16 @@ export function resolveTiming(
 
 	if (unchanged && draft.savedStart) {
 		const start = parseLocal(draft.savedStart) as LocalDateTime;
-		const recurrence = recurrenceFor(draft.repeat, start, draft.days);
+		// The form shows weekdays in calendar order. Preserve a saved list's order
+		// when it represents the same days so a content edit never resets lastRunAt.
+		const saved = schedule.recurrence;
+		const days =
+			saved.kind === "weekly" &&
+			draft.days &&
+			[...saved.days].sort().join(",") === [...draft.days].sort().join(",")
+				? saved.days
+				: draft.days;
+		const recurrence = recurrenceFor(draft.repeat, start, days);
 		const retimed =
 			formatLocal(start) !== schedule.start ||
 			JSON.stringify(recurrence) !== JSON.stringify(schedule.recurrence);
@@ -305,7 +323,7 @@ export function typedClock(t: Pick<LocalDateTime, "hour" | "minute">): string {
 	return formatTimeOfDay(t);
 }
 
-export function timingShownOf(draft: Pick<Draft, "repeat" | "when" | "time" | "days">): string {
+export function timingShownOf(draft: TimingFields): string {
 	return fingerprintTiming({
 		repeat: draft.repeat,
 		when: draft.when,

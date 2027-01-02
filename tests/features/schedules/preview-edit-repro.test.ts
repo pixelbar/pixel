@@ -126,6 +126,9 @@ function setup() {
 			form.submit.action,
 			{
 				...(form.submit.args as Record<string, string>),
+				...Object.fromEntries(
+					form.fields.flatMap((f) => (f.kind === "text" && f.value ? [[f.name, f.value]] : [])),
+				),
 				...fields,
 				...(hasChannel ? { channel: picked.id } : {}),
 			},
@@ -138,22 +141,10 @@ function setup() {
 			command: "schedule",
 			args: {},
 		});
-		return replyOf(await click(home.reply, "New message"));
+		return formOf(await click(home.reply, "New message"));
 	};
-	const setChannel = async (draft: Reply, picked: ResolvedChannel = channel()) =>
-		replyOf(await submit(formOf(await click(draft, "Edit channel")), {}, picked));
-	const setOnceTiming = async (draft: Reply, when: string) => {
-		const pick = replyOf(await click(draft, "Edit timing"));
-		return replyOf(await submit(formOf(await click(pick, "Once")), { when }));
-	};
-	const setContent = async (draft: Reply, text: string) =>
-		replyOf(await submit(formOf(await click(draft, "Edit content")), { text }));
-	const fillMessage = async (when: string, text: string, picked: ResolvedChannel = channel()) => {
-		let draft = await openDraft();
-		draft = await setChannel(draft, picked);
-		draft = await setOnceTiming(draft, when);
-		return setContent(draft, text);
-	};
+	const fillMessage = async (when: string, text: string, picked: ResolvedChannel = channel()) =>
+		replyOf(await submit(await openDraft(), { when, text }, picked));
 	return {
 		store,
 		posted,
@@ -165,10 +156,6 @@ function setup() {
 		dispatcher,
 		interpolator,
 		posts,
-		openDraft,
-		setChannel,
-		setOnceTiming,
-		setContent,
 		fillMessage,
 	};
 }
@@ -222,8 +209,7 @@ describe("preview vs saved vs posted after edit (#242)", () => {
 		const id = created?.id as string;
 
 		// First edit: change wording, keep tokens + mention
-		const opened1 = replyOf(await ctx.click(saved1, "Edit"));
-		const edit1 = formOf(await ctx.click(opened1, "Edit content"));
+		const edit1 = formOf(await ctx.click(saved1, "Edit"));
 		const textField = edit1.fields.find((f) => f.name === "text");
 		expect(textField && "value" in textField ? textField.value : undefined).toBe(
 			`Hello {{date}} <@${PICKED}>`,
@@ -240,9 +226,9 @@ describe("preview vs saved vs posted after edit (#242)", () => {
 		});
 
 		// Second edit: tweak again
-		const opened2 = replyOf(await ctx.click(saved2, "Edit"));
+		const opened2 = formOf(await ctx.click(saved2, "Edit"));
 		draft = replyOf(
-			await ctx.submit(formOf(await ctx.click(opened2, "Edit content")), {
+			await ctx.submit(opened2, {
 				text: `Hi {{date}} <@${PICKED}>`,
 			}),
 		);

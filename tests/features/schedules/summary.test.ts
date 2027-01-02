@@ -12,6 +12,12 @@ import type { Schedule } from "../../../src/services/schedules.ts";
 
 const AMS = "Europe/Amsterdam";
 
+function local(typed: string) {
+	const time = parseLocal(typed);
+	if (!time) throw new Error("Invalid test date");
+	return time;
+}
+
 const schedule = (over: Partial<Schedule> = {}): Schedule =>
 	({
 		id: "abc234",
@@ -30,7 +36,7 @@ const schedule = (over: Partial<Schedule> = {}): Schedule =>
 
 describe("scheduleSummaryLine", () => {
 	it("describes a weekly post without a conflicting date (#303)", () => {
-		const start = parseLocal("2026-10-16T08:00")!;
+		const start = local("2026-10-16T08:00");
 		const line = scheduleSummaryLine({
 			channelName: "general",
 			start,
@@ -45,7 +51,7 @@ describe("scheduleSummaryLine", () => {
 	});
 
 	it("describes fortnightly and monthly repeats", () => {
-		const start = parseLocal("2026-10-16T08:00")!;
+		const start = local("2026-10-16T08:00");
 		expect(
 			scheduleSummaryLine({
 				channelName: "general",
@@ -58,7 +64,7 @@ describe("scheduleSummaryLine", () => {
 		expect(
 			scheduleSummaryLine({
 				channelName: "general",
-				start: parseLocal("2026-10-14T19:00")!,
+				start: local("2026-10-14T19:00"),
 				recurrence: { kind: "monthly", everyMonths: 1 },
 				next: new Date("2026-10-14T17:00:00Z"),
 				zone: AMS,
@@ -67,7 +73,7 @@ describe("scheduleSummaryLine", () => {
 		expect(
 			scheduleSummaryLine({
 				channelName: "general",
-				start: parseLocal("2026-10-14T19:00")!,
+				start: local("2026-10-14T19:00"),
 				recurrence: { kind: "monthly", everyMonths: 2 },
 				next: undefined,
 				zone: AMS,
@@ -76,7 +82,7 @@ describe("scheduleSummaryLine", () => {
 	});
 
 	it("describes a one-off without a next clause", () => {
-		const start = parseLocal("2026-10-14T19:00")!;
+		const start = local("2026-10-14T19:00");
 		const line = scheduleSummaryLine({
 			channelName: "general",
 			start,
@@ -219,7 +225,7 @@ describe("listOutcome / describeOutcome", () => {
 
 describe("shortWhen / fingerprintTiming", () => {
 	it("omits the clock time", () => {
-		expect(shortWhen(parseLocal("2026-01-08T08:00")!)).toBe("Thu 8 Jan");
+		expect(shortWhen(local("2026-01-08T08:00"))).toBe("Thu 8 Jan");
 	});
 
 	it("fingerprints timing fields stably", () => {

@@ -8,12 +8,12 @@ import {
 	toLocal,
 } from "../../../src/core/recurrence.ts";
 import { timeOfDayRefusal, whenRefusal } from "../../../src/core/time-help.ts";
-import type { Draft } from "../../../src/features/schedules/drafts.ts";
 import {
 	nextMonthlyStart,
 	nextWeeklyStart,
 	parseMonthDay,
 	resolveTiming,
+	type TimingFields,
 	timingFieldsFrom,
 	timingShownOf,
 } from "../../../src/features/schedules/timing.ts";
@@ -50,22 +50,12 @@ const messages = {
 	nothingLeft: "nothing left",
 };
 
-const baseDraft = (over: Partial<Draft> = {}): Draft =>
-	({
-		id: "draft01",
-		owner: "discord:1",
-		kind: "message",
-		when: "",
-		time: "",
-		repeat: "once",
-		text: "Hi",
-		question: "",
-		answers: "",
-		closeMode: "duration",
-		durationHours: 24,
-		multiple: false,
-		...over,
-	}) as Draft;
+const baseDraft = (over: Partial<TimingFields> = {}): TimingFields => ({
+	when: "",
+	time: "",
+	repeat: "once",
+	...over,
+});
 
 const sampleSchedule = (over: Partial<Schedule> = {}): Schedule =>
 	({
@@ -158,7 +148,6 @@ describe("resolveTiming", () => {
 		const fields = timingFieldsFrom(schedule);
 		const result = resolveTiming(
 			baseDraft({
-				editing: schedule.id,
 				...fields,
 			}),
 			schedule,

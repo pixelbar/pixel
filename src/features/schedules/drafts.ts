@@ -1,10 +1,6 @@
 import { randomBytes } from "node:crypto";
 import type { AttendanceColour } from "../../core/channel-posts.ts";
 import type { ResolvedChannel } from "../../core/command.ts";
-import type { Weekday } from "../../core/recurrence.ts";
-
-export const REPEATS = ["once", "weekly", "fortnightly", "monthly", "every-2-months"] as const;
-export type Repeat = (typeof REPEATS)[number];
 
 /** A saved channel has no picker permissions. All channels are rechecked on Save. */
 export type DraftChannel = Pick<ResolvedChannel, "id" | "name"> & {
@@ -26,15 +22,9 @@ export type Draft = {
 	sourceChannels?: readonly string[];
 	kind: "message" | "poll" | "attendance";
 	channel?: DraftChannel;
-	/**
-	 * Timing as answered one question at a time (#303):
-	 * - once: a date and time in `when`
-	 * - weekly/fortnightly: `days` + `time` (no separate date)
-	 * - monthly / every-2-months: day-of-month in `when` + `time`
-	 */
+	/** Keep both inputs verbatim so an invalid draft can reopen without losing a field. */
 	when: string;
-	/** Time of day for repeating schedules, as typed ("08:00", "8am"). */
-	time: string;
+	closing: string;
 	/**
 	 * Fingerprint of timing fields when the draft was opened for edit. Matching it
 	 * means keep `savedStart` so posts don't move.
@@ -42,21 +32,10 @@ export type Draft = {
 	timingAsShown?: string;
 	/** The schedule's start while editing, kept when timing is unchanged. */
 	savedStart?: string;
-	repeat: Repeat;
-	/** For weekly and fortnightly. Required before save; never derived from a date. */
-	days?: readonly Weekday[];
 	text: string;
 	question: string;
 	/** As typed: one per line. */
 	answers: string;
-	/** For polls: how the closing time is set. */
-	closeMode: "duration" | "day-time";
-	/** For duration mode: how long it stays open. */
-	durationHours: number;
-	/** For day-time mode: which weekday it closes. */
-	closeWeekday?: Weekday;
-	/** For day-time mode: what time it closes (HH:MM). */
-	closeTime?: string;
 	multiple: boolean;
 	/** For an attendance poll: which answers count as coming, by position. Unset means the first. */
 	counting?: readonly number[];
@@ -81,7 +60,7 @@ export type Draft = {
 		at: string;
 		statusText: string;
 		closedText: string;
-		channel: DraftChannel | "post";
+		channel?: DraftChannel | "post";
 	};
 };
 
@@ -94,12 +73,9 @@ export function pickedDestination(
 	draft: Draft,
 	previous: DraftChannel | "post" | undefined,
 	picked: ResolvedChannel | undefined,
-	hasSettings: boolean,
 ): DraftChannel | "post" | undefined {
-	if (previous === "post") {
-		if (picked?.caller.canPost && picked.id === draft.channel?.id) return "post";
-		if (!picked && !draft.channel && hasSettings) return "post";
-	}
+	if (previous === "post" && picked?.caller.canPost && picked.id === draft.channel?.id)
+		return "post";
 	return picked;
 }
 

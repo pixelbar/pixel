@@ -11,7 +11,7 @@ Until 1.0.0, releases stay on 0.x: `Added` bumps minor, `Fixed`/`Changed` (and t
 
 ### Added
 
-- **/schedule** now has one draft with separate content, timing and channel controls, two attendance presets and a summary of the next post. The list shows the latest delivery outcome (#303, part of #285).
+- **/schedule** opens one form for the channel, content, posting schedule and voting deadline. **Fix it** keeps your answers. The preview shows the next post and closing time before you save. Two attendance presets are available, and the list shows the latest delivery outcome (#303, #304).
 
 ### Fixed
 

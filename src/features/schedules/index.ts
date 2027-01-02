@@ -9,7 +9,6 @@ import {
 	type VisibleChannels,
 } from "../../core/channel-posts.ts";
 import type { CommandOption } from "../../core/command.ts";
-import { formatMinutes, parseDurationMinutes } from "../../core/duration.ts";
 import { UserFacingError } from "../../core/errors.ts";
 import type { Feature } from "../../core/feature.ts";
 import { escapeMarkdown } from "../../core/format.ts";
@@ -27,16 +26,9 @@ import {
 	toInstant,
 	toLocal,
 	WEEKDAY_NAMES,
-	WEEKDAYS,
-	type Weekday,
 } from "../../core/recurrence.ts";
 import type { Embed, Reply } from "../../core/reply.ts";
-import {
-	placeholderOf,
-	timeOfDayRefusal,
-	WHEN_EXAMPLES,
-	whenRefusal,
-} from "../../core/time-help.ts";
+import { placeholderOf, timeOfDayRefusal, whenRefusal } from "../../core/time-help.ts";
 import type {
 	ActionContext,
 	ActionDefinition,
@@ -45,11 +37,11 @@ import type {
 	Control,
 	ControlRow,
 	Form,
+	FormInput,
 } from "../../core/ui.ts";
 import {
 	describeWhen,
 	formatTimeOfDay,
-	parseDays,
 	parseTimeOfDay,
 	type WhenProblem,
 } from "../../core/when.ts";
@@ -66,25 +58,36 @@ import {
 	type Schedule,
 	type ScheduleStore,
 } from "../../services/schedules.ts";
-import { createAttendancePolls, DEFAULT_CLOSED_TEXT, DEFAULT_STATUS_TEXT } from "./attendance.ts";
 import {
-	type Draft,
-	Drafts,
-	destination,
-	pickedDestination,
-	REPEATS,
-	type Repeat,
-} from "./drafts.ts";
+	calculateClosingTime,
+	createAttendancePolls,
+	DEFAULT_CLOSED_TEXT,
+	DEFAULT_STATUS_TEXT,
+	statusInstant,
+} from "./attendance.ts";
+import { type Draft, Drafts, destination, pickedDestination } from "./drafts.ts";
+import {
+	attendanceClosing,
+	closingText,
+	durationLabel,
+	pollDuration,
+	postingFields,
+	postingText,
+} from "./inputs.ts";
 import { checkFilledLength } from "./limits.ts";
 import {
 	ATTENDANCE_PRESETS,
 	type AttendancePreset,
-	applyAttendancePreset,
+	attendancePreset,
 	PRESET_LABELS,
-	presetDescription,
 } from "./presets.ts";
 import { runDue } from "./runner.ts";
-import { describeOutcome, listScheduleDescription, scheduleSummaryLine } from "./summary.ts";
+import {
+	describeOutcome,
+	listScheduleDescription,
+	ordinal,
+	scheduleSummaryLine,
+} from "./summary.ts";
 import { resolveTiming, timingFieldsFrom } from "./timing.ts";
 
 /** Lets someone schedule messages and polls. Granted with `/admin` → Access & permissions. */
@@ -99,28 +102,11 @@ export const SCHEDULE_ACCESS = {
 	capability: SCHEDULE_CAPABILITY.name,
 } as const satisfies Access;
 
-/** How long a poll can stay open, as offered. Read by `core/duration.ts`. */
-const DURATIONS = ["1 hour", "4 hours", "8 hours", "1 day", "3 days", "1 week", "2 weeks"] as const;
-
-/** A poll duration in whole hours, or undefined if it isn't one. */
-export function pollHours(typed: string): number | undefined {
-	const minutes = parseDurationMinutes(typed);
-	return minutes !== undefined && minutes % 60 === 0 ? minutes / 60 : undefined;
-}
-
 /** How often the runner looks for due posts. */
 export const TICK_MS = 30_000;
 
 /** Schedules on one page of the list (Discord shows 25 options in a select). */
 export const PAGE_SIZE = 25;
-
-const REPEAT_LABELS: Record<Repeat, string> = {
-	once: "Once",
-	weekly: "Weekly",
-	fortnightly: "Every 2 weeks",
-	monthly: "Monthly",
-	"every-2-months": "Every 2 months",
-};
 
 /** The actions behind `/schedule`'s buttons, select menus and forms. */
 export const ACTIONS = {
@@ -129,21 +115,10 @@ export const ACTIONS = {
 	open: "schedule.open",
 	new: "schedule.new",
 	edit: "schedule.edit",
-	content: "schedule.content",
-	contented: "schedule.contented",
-	channelEdit: "schedule.channel-edit",
-	channeled: "schedule.channeled",
-	timing: "schedule.timing",
-	timingKind: "schedule.timing-kind",
-	timed: "schedule.timed",
+	details: "schedule.details",
+	preview: "schedule.preview",
 	options: "schedule.options",
 	draftView: "schedule.draft-view",
-	preset: "schedule.preset",
-	days: "schedule.days",
-	duration: "schedule.duration",
-	closeWeekday: "schedule.close-weekday",
-	closeTime: "schedule.close-time",
-	closeTimed: "schedule.close-timed",
 	toggle: "schedule.toggle",
 	reminders: "schedule.reminders",
 	reminded: "schedule.reminded",
@@ -166,15 +141,23 @@ export const ACTIONS = {
 
 export const SCHEDULE_MESSAGES = {
 	badTime: (problem: WhenProblem, zone: string) =>
-		whenRefusal(problem, { field: "When", zone, hint: "Change it under Edit timing." }),
+		whenRefusal(problem, {
+			field: "Post when",
+			zone,
+			hint: "To repeat, try `every Friday at 09:00` or `monthly on the 14th at 09:00`.",
+		}),
 	badClock: (zone: string) =>
-		timeOfDayRefusal({ field: "Time", zone, hint: "Change it under Edit timing." }),
-	badMonthDay: "Pick a day of the month from 1 to 31 under Edit timing.",
-	needDays: "Pick at least one day under Edit timing.",
-	nothingLeft:
-		"That would leave it with nothing to post: a one-off needs a time that's still to come. Change it under **Edit timing**.",
-	noChannel: "Pick a channel under Edit channel.",
-	noColours: "Colours are for an attendance poll's answers: add them under Edit content first.",
+		timeOfDayRefusal({
+			field: "Post when",
+			zone,
+			hint: "For example, `every Wednesday at 19:00`.",
+		}),
+	badMonthDay:
+		"In **Post when**, use a day from 1 to 31 and a time, like `monthly on the 14th at 09:00`.",
+	needDays: "In **Post when**, include the weekdays and time, like `every Mon, Wed at 09:00`.",
+	nothingLeft: "That schedule has no posts left. Choose a future time in **Post when**.",
+	noChannel: "Choose where to post in **Channel**.",
+	noColours: "Add answers in **Edit details** before picking their colours.",
 	cantPost:
 		"You can only schedule posts in channels where you can post yourself. Pick another channel.",
 	cantPoll: "You can't create polls in that channel yourself, so I won't schedule one there.",
@@ -202,14 +185,6 @@ export const SCHEDULE_MESSAGES = {
 		}),
 	cantPostResults:
 		"You can only post results in channels where you can post yourself. Pick another one in Results.",
-	badClosingTime: (zone: string) =>
-		timeOfDayRefusal({
-			field: "Closing time",
-			zone,
-			hint: "Change it in Closing, or switch to duration mode.",
-		}),
-	closingBeforePost:
-		"The poll would close before it's posted. Pick a later day or time, or switch to duration mode.",
 } as const;
 
 export type SchedulesDeps = {
@@ -225,6 +200,19 @@ export type SchedulesDeps = {
 	attendance?: AttendanceStore;
 	now?: () => Date;
 };
+
+/** A temporary failure is different from a definitive channel denial. */
+class ChannelCheckFailed extends Error {}
+
+/** Route a failed check to the form that can correct it. */
+class PollOptionError extends UserFacingError {
+	readonly action: typeof ACTIONS.reminders | typeof ACTIONS.results;
+
+	constructor(action: typeof ACTIONS.reminders | typeof ACTIONS.results, message: string) {
+		super(message);
+		this.action = action;
+	}
+}
 
 /** A draft that's ready to save. */
 type Ready = {
@@ -271,53 +259,80 @@ export function createSchedulesFeature(deps: SchedulesDeps): Feature {
 		schedule: Schedule | undefined,
 		at: Date,
 	): { start: LocalDateTime; recurrence: Recurrence; retimed: boolean } {
-		return resolveTiming(draft, schedule, at, zone, {
-			badTime: SCHEDULE_MESSAGES.badTime,
-			badClock: SCHEDULE_MESSAGES.badClock,
-			badMonthDay: SCHEDULE_MESSAGES.badMonthDay,
-			needDays: SCHEDULE_MESSAGES.needDays,
-			nothingLeft: SCHEDULE_MESSAGES.nothingLeft,
-		});
+		return resolveTiming(
+			{
+				...postingFields(draft.when),
+				timingAsShown: draft.timingAsShown,
+				savedStart: draft.savedStart,
+			},
+			schedule,
+			at,
+			zone,
+			{
+				badTime: SCHEDULE_MESSAGES.badTime,
+				badClock: SCHEDULE_MESSAGES.badClock,
+				badMonthDay: SCHEDULE_MESSAGES.badMonthDay,
+				needDays: SCHEDULE_MESSAGES.needDays,
+				nothingLeft: SCHEDULE_MESSAGES.nothingLeft,
+			},
+		);
 	}
 
-	function postOf(draft: Draft): ChannelPost {
+	/** Show independent input mistakes together so one correction can fix them all. */
+	function readDetails(draft: Draft, schedule: Schedule | undefined, at: Date) {
+		const problems: string[] = [];
+		function read<T>(field: () => T): T | undefined {
+			try {
+				return field();
+			} catch (error) {
+				if (!(error instanceof UserFacingError)) throw error;
+				problems.push(error.message);
+				return undefined;
+			}
+		}
+
+		let post: ChannelPost | undefined;
+		const timing = read(() => timingOf(draft, schedule, at));
 		if (draft.kind === "message") {
 			const text = draft.text.trim();
-			if (text === "") throw new UserFacingError(SCHEDULE_MESSAGES.emptyMessage);
-			return { kind: "message", text };
-		}
-		const question = draft.question.trim();
-		if (question === "") throw new UserFacingError(SCHEDULE_MESSAGES.emptyQuestion);
-		if (draft.kind === "attendance") {
-			if (draft.closeMode === "day-time") {
-				if (!draft.closeWeekday) {
-					throw new UserFacingError("Pick which day the poll closes.");
-				}
-				const time = parseTimeOfDay(draft.closeTime ?? "");
-				if (!time) {
-					throw new UserFacingError(SCHEDULE_MESSAGES.badClosingTime(zone));
-				}
-				return {
-					kind: "attendance",
-					question,
-					answers: attendanceAnswers(draft, parseAttendanceAnswers(draft.answers)),
-					closeAt: { weekday: draft.closeWeekday, time: formatTimeOfDay(time) },
-				};
+			if (!text) problems.push(SCHEDULE_MESSAGES.emptyMessage);
+			else post = { kind: "message", text };
+		} else {
+			const question = draft.question.trim();
+			if (!question) problems.push(SCHEDULE_MESSAGES.emptyQuestion);
+			if (draft.kind === "attendance") {
+				const answers = read(() => parseAttendanceAnswers(draft.answers));
+				const closing = read(() => attendanceClosing(draft.closing, zone));
+				if (question && answers && closing)
+					post = {
+						kind: "attendance",
+						question,
+						answers: attendanceAnswers(draft, answers),
+						...closing,
+					};
+			} else {
+				const answers = read(() => parseAnswers(draft.answers));
+				const durationHours = read(() => pollDuration(draft.closing));
+				if (question && answers && durationHours)
+					post = {
+						kind: "poll",
+						question,
+						answers,
+						durationHours,
+						multiple: draft.multiple,
+					};
 			}
-			return {
-				kind: "attendance",
-				question,
-				answers: attendanceAnswers(draft, parseAttendanceAnswers(draft.answers)),
-				durationHours: draft.durationHours,
-			};
 		}
-		return {
-			kind: "poll",
-			question,
-			answers: parseAnswers(draft.answers),
-			durationHours: draft.durationHours,
-			multiple: draft.multiple,
-		};
+		if (!timing || !post) throw new UserFacingError(problems.join("\n\n⚠️ "));
+		return { timing, post };
+	}
+
+	async function checkPost(channelId: string, post: ChannelPost) {
+		try {
+			return await deps.posts.check(channelId, post);
+		} catch (cause) {
+			throw new ChannelCheckFailed("Could not verify the posting channel", { cause });
+		}
 	}
 
 	/** Checks the person and Pixel may make this post in the picked channel. Returns its name. */
@@ -348,7 +363,7 @@ export function createSchedulesFeature(deps: SchedulesDeps): Feature {
 		if (!mentionCheck.ok && mentionCheck.problem === "cant-mention-everyone") {
 			throw new UserFacingError(SCHEDULE_MESSAGES.cantMentionEveryone);
 		}
-		const check = await deps.posts.check(channel.id, post);
+		const check = await checkPost(channel.id, post);
 		if (!check.ok) throw new UserFacingError(`I can't post there: ${check.problem}.`);
 		return { id: channel.id, name: check.name };
 	}
@@ -361,8 +376,7 @@ export function createSchedulesFeature(deps: SchedulesDeps): Feature {
 	): Promise<Ready> {
 		const schedule = draft.editing ? deps.store.get(draft.editing) : undefined;
 		if (draft.editing && !schedule) throw new UserFacingError(SCHEDULE_MESSAGES.scheduleGone);
-		const timing = timingOf(draft, schedule, at);
-		const post = postOf(draft);
+		const { timing, post } = readDetails(draft, schedule, at);
 		checkFilledLength(post, timing, zone, at, deps.interpolator);
 		const channel = await checkChannel(draft.channel, post, visible);
 		const name = draft.name ?? cleanName(post.kind === "message" ? post.text : post.question);
@@ -388,17 +402,22 @@ export function createSchedulesFeature(deps: SchedulesDeps): Feature {
 	): Promise<PollReminder | undefined> {
 		if (!draft.reminder) return undefined;
 		const time = parseTimeOfDay(draft.reminder.at);
-		if (!time) throw new UserFacingError(SCHEDULE_MESSAGES.badReminderTime(zone));
+		if (!time)
+			throw new PollOptionError(ACTIONS.reminders, SCHEDULE_MESSAGES.badReminderTime(zone));
 		const channel = destination(draft, draft.reminder.channel);
-		if (!channel) throw new UserFacingError(SCHEDULE_MESSAGES.noReminderChannel);
+		if (!channel) throw new PollOptionError(ACTIONS.reminders, SCHEDULE_MESSAGES.noReminderChannel);
 		if (!visible?.get(channel.id)?.canPost || channel.caller?.canPost === false) {
-			throw new UserFacingError(SCHEDULE_MESSAGES.cantRemind);
+			throw new PollOptionError(ACTIONS.reminders, SCHEDULE_MESSAGES.cantRemind);
 		}
-		const check = await deps.posts.check(channel.id, {
+		const check = await checkPost(channel.id, {
 			kind: "message",
 			text: ".",
 		});
-		if (!check.ok) throw new UserFacingError(`I can't send reminders there: ${check.problem}.`);
+		if (!check.ok)
+			throw new PollOptionError(
+				ACTIONS.reminders,
+				`I can't send reminders there: ${check.problem}.`,
+			);
 		return { channelId: channel.id, channelName: check.name, at: formatTimeOfDay(time) };
 	}
 
@@ -413,17 +432,23 @@ export function createSchedulesFeature(deps: SchedulesDeps): Feature {
 		if (!draft.results) return undefined;
 		const typed = draft.results.at.trim();
 		const time = typed === "" ? undefined : parseTimeOfDay(typed);
-		if (typed !== "" && !time) throw new UserFacingError(SCHEDULE_MESSAGES.badResultsTime(zone));
+		if (typed !== "" && !time)
+			throw new PollOptionError(ACTIONS.results, SCHEDULE_MESSAGES.badResultsTime(zone));
 		const channel = destination(draft, draft.results.channel);
-		if (!channel) throw new UserFacingError(SCHEDULE_MESSAGES.noChannel);
+		if (!channel)
+			throw new PollOptionError(
+				ACTIONS.results,
+				"Choose where to post the results, or clear the results fields.",
+			);
 		if (!visible?.get(channel.id)?.canPost || channel.caller?.canPost === false) {
-			throw new UserFacingError(SCHEDULE_MESSAGES.cantPostResults);
+			throw new PollOptionError(ACTIONS.results, SCHEDULE_MESSAGES.cantPostResults);
 		}
-		const check = await deps.posts.check(channel.id, {
+		const check = await checkPost(channel.id, {
 			kind: "message",
 			text: ".",
 		});
-		if (!check.ok) throw new UserFacingError(`I can't post results there: ${check.problem}.`);
+		if (!check.ok)
+			throw new PollOptionError(ACTIONS.results, `I can't post results there: ${check.problem}.`);
 		return {
 			channelId: channel.id,
 			channelName: check.name,
@@ -529,7 +554,8 @@ export function createSchedulesFeature(deps: SchedulesDeps): Feature {
 							"Choose one to see what it will post, change it or delete it.",
 						].join("\n"),
 			...(pages > 1 ? [`Page ${current + 1} of ${pages}.`] : []),
-			`Times are in ${zone}.`,
+			`Times are in ${zone}. Review your draft before saving.`,
+			"**Weeknight** and **Weekend** start weekly attendance polls with reminders and results.",
 		];
 		const rows: ControlRow[] = [];
 		if (shown.length > 0) {
@@ -548,6 +574,11 @@ export function createSchedulesFeature(deps: SchedulesDeps): Feature {
 			button("New poll", ACTIONS.new, { kind: "poll" }),
 			button("New attendance poll", ACTIONS.new, { kind: "attendance" }),
 		]);
+		rows.push(
+			ATTENDANCE_PRESETS.map((preset) =>
+				button(PRESET_LABELS[preset], ACTIONS.new, { kind: "attendance", preset }),
+			),
+		);
 		if (schedules.some((s) => owns(s, principal) && !canPreview(s, visible))) {
 			rows.push([button("Delete an unavailable schedule…", ACTIONS.unavailable)]);
 		}
@@ -741,20 +772,37 @@ export function createSchedulesFeature(deps: SchedulesDeps): Feature {
 		};
 	}
 
+	function retryPreview(draft: Draft): ActionResult {
+		return {
+			reply: {
+				private: true,
+				text: "I couldn't check channel access. Your draft is still here. Try again to review it before saving.",
+				controls: [
+					[
+						button("Try again", ACTIONS.draftView, { draft: draft.id }, "primary"),
+						button("All schedules", ACTIONS.home),
+					],
+				],
+			},
+		};
+	}
+
 	async function draftPanel(
 		draft: Draft,
-		visible?: VisibleChannels,
-		notice?: string,
+		visible: VisibleChannels | undefined,
+		failure?: UserFacingError,
 	): Promise<Reply> {
 		const at = now();
 		let ready: Ready | undefined;
-		let problem: string | undefined;
-		try {
-			ready = await evaluate(draft, visible, at);
-		} catch (error) {
-			if (!(error instanceof UserFacingError)) throw error;
-			problem = error.message;
+		if (!failure) {
+			try {
+				ready = await evaluate(draft, visible, at);
+			} catch (error) {
+				if (!(error instanceof UserFacingError)) throw error;
+				failure = error;
+			}
 		}
+		const fix = failure instanceof PollOptionError ? failure.action : ACTIONS.details;
 		const editing = draft.editing !== undefined;
 		const saveLabel = "Save";
 		const what = WHAT[draft.kind];
@@ -789,25 +837,35 @@ export function createSchedulesFeature(deps: SchedulesDeps): Feature {
 				zone,
 				draft: true,
 			});
+			lines.push(summary);
+			if (previousSummary && ready.retimed)
+				lines.push(`~~Was: ${previousSummary.replace(/\*\*/g, "")}~~`);
+			if (ready.post.kind !== "message") {
+				const closes =
+					ready.post.kind === "attendance"
+						? calculateClosingTime(occurrence, ready.post, zone)
+						: new Date(occurrence.getTime() + ready.post.durationHours * 3_600_000);
+				lines.push(`Voting closes **${describeWhen(toLocal(closes, zone))}** (${zone}).`);
+				if (
+					ready.results?.statusAt &&
+					!statusInstant(ready.results.statusAt, occurrence, closes, zone)
+				) {
+					lines.push(
+						"⚠️ This poll won't be open at the interim count. Change the time in **Poll options** → **Results**.",
+					);
+				}
+			}
 			lines.push(
-				`Nothing is saved until you press **${saveLabel}**.`,
 				"",
-				summary,
-				...(previousSummary && ready.retimed
-					? [`~~Was: ${previousSummary.replace(/\*\*/g, "")}~~`, ""]
-					: [""]),
 				draft.kind === "message"
 					? "Above is what it will post, with dates filled in. Pings don't fire here."
 					: "Below is the poll it will post, with dates filled in.",
+				`Nothing is saved until you press **${saveLabel}**.`,
 			);
 		} else {
 			lines.push(
-				...(notice ? [notice, ""] : []),
-				`⚠️ ${problem}`,
-				"",
-				`Nothing is saved until you press **${saveLabel}**.`,
-				"",
-				draftSummaryFallback(draft),
+				`⚠️ ${failure?.message}`,
+				"**Fix it** reopens the form with your answers. Nothing has been saved.",
 			);
 			try {
 				const schedule = draft.editing ? deps.store.get(draft.editing) : undefined;
@@ -828,97 +886,45 @@ export function createSchedulesFeature(deps: SchedulesDeps): Feature {
 				};
 			}
 		}
-		if (notice && ready) lines.unshift(notice, "");
 		const name =
 			draft.name ?? cleanName(draft.kind === "message" ? draft.text.trim() : draft.question.trim());
 		const titleName = deps.interpolator.interpolate(name, occurrence);
-		const contentValue =
-			draft.kind === "message"
-				? draft.text.trim() === ""
-					? "Not set"
-					: escapeMarkdown([...draft.text.trim()].slice(0, 80).join("")) +
-						([...draft.text.trim()].length > 80 ? "…" : "")
-				: draft.question.trim() === ""
-					? "Not set"
-					: escapeMarkdown(draft.question.trim());
 		const summary: Embed = {
 			title: editing ? `Changes to ${escapeMarkdown(titleName)}` : `New ${what}`,
 			description: lines.join("\n"),
-			fields: [
-				{ name: "Content", value: contentValue },
-				{
-					name: "Timing",
-					value: timingFieldLabel(draft, ready),
-				},
-				{
-					name: "Channel",
-					value: draft.channel ? `#${escapeMarkdown(draft.channel.name)}` : "Not set",
-					inline: true,
-				},
-				{ name: "What", value: describeWhat(postSettings(draft)), inline: true },
-				...(draft.kind !== "message"
-					? [
+			...(ready && ready.post.kind !== "message"
+				? {
+						fields: [
+							{ name: "Voting", value: describeWhat(ready.post) },
 							{
 								name: "Reminders",
-								value: ready?.reminder
-									? describeReminder(ready.reminder, zone)
-									: draft.reminder
-										? destination(draft, draft.reminder.channel)
-											? `Daily at ${reminderClock(draft.reminder.at)} (check channel)`
-											: `Daily at ${reminderClock(draft.reminder.at)} — pick a channel`
-										: "None",
+								value: ready.reminder ? describeReminder(ready.reminder, zone) : "None",
 							},
-						]
-					: []),
-				...(draft.kind === "attendance"
-					? [
-							{
-								name: "Results",
-								value: ready
-									? describeResults(ready.results, zone)
-									: draft.results
-										? destination(draft, draft.results.channel)
-											? "Not set up yet: see above"
-											: "From preset once a channel is set"
-										: describeResults(undefined, zone),
-							},
-						]
-					: []),
-			],
+							...(ready.post.kind === "attendance"
+								? [{ name: "Results", value: describeResults(ready.results, zone) }]
+								: []),
+						],
+					}
+				: {}),
 			accent: ready ? "brand" : "warning",
 		};
-		// Discord allows 5 action rows. Section edits + Save stay on the main panel;
-		// poll/attendance extras live under Poll options.
+		const target = { draft: draft.id };
 		const rows: ControlRow[] = [
 			[
-				button(
-					"Edit content",
-					ACTIONS.content,
-					{ draft: draft.id },
-					ready ? "secondary" : "primary",
-				),
-				button("Edit timing", ACTIONS.timing, { draft: draft.id }),
-				button("Edit channel", ACTIONS.channelEdit, { draft: draft.id }),
-				...(draft.kind !== "message"
-					? [button("Poll options", ACTIONS.options, { draft: draft.id })]
+				...(ready ? [] : [button("Fix it", fix, target, "primary")]),
+				...(ready || fix !== ACTIONS.details
+					? [button("Edit details", ACTIONS.details, target)]
 					: []),
+				...(draft.kind === "message"
+					? [button("Mention someone…", ACTIONS.mention, target)]
+					: [button("Poll options", ACTIONS.options, target)]),
+				button("Rename", ACTIONS.rename, target),
+			],
+			[
+				button(saveLabel, ACTIONS.save, target, "success", !ready),
+				button("Cancel", ACTIONS.cancel, target),
 			],
 		];
-		if (draft.kind === "attendance" && !editing) {
-			rows.push(
-				ATTENDANCE_PRESETS.map((preset) =>
-					button(PRESET_LABELS[preset], ACTIONS.preset, { draft: draft.id, preset }),
-				),
-			);
-		}
-		if (draft.kind === "message") {
-			rows.push([button("Mention someone…", ACTIONS.mention, { draft: draft.id })]);
-		}
-		rows.push([
-			button(saveLabel, ACTIONS.save, { draft: draft.id }, "success", !ready),
-			button("Rename", ACTIONS.rename, { draft: draft.id }),
-			button("Cancel", ACTIONS.cancel, { draft: draft.id }),
-		]);
 		if (preview?.kind === "message") {
 			return {
 				text: preview.text.slice(0, 2000),
@@ -934,51 +940,10 @@ export function createSchedulesFeature(deps: SchedulesDeps): Feature {
 		};
 	}
 
-	function draftSummaryFallback(draft: Draft): string {
-		const channel = draft.channel ? `#${escapeMarkdown(draft.channel.name)}` : "a channel";
-		if (draft.repeat === "once") {
-			return draft.when.trim() === ""
-				? `Timing not set yet · ${channel}`
-				: `Once: ${escapeMarkdown(draft.when)} in ${channel}`;
-		}
-		if (draft.repeat === "weekly" || draft.repeat === "fortnightly") {
-			const days = draft.days && draft.days.length > 0 ? listDays(draft.days) : "no days picked";
-			const every = draft.repeat === "fortnightly" ? "every other week" : "every";
-			const time = draft.time.trim() === "" ? "no time" : draft.time.trim();
-			return `${capitalise(every)} ${days} at ${escapeMarkdown(time)} in ${channel}`;
-		}
-		const day = draft.when.trim() === "" ? "no day" : draft.when.trim();
-		const time = draft.time.trim() === "" ? "no time" : draft.time.trim();
-		const every = draft.repeat === "every-2-months" ? "every other month" : "monthly";
-		return `${capitalise(every)} on ${escapeMarkdown(day)} at ${escapeMarkdown(time)} in ${channel}`;
-	}
-
-	function timingFieldLabel(draft: Draft, ready: Ready | undefined): string {
-		if (ready) {
-			return capitalise(
-				repeatLabel({ start: formatLocal(ready.start), recurrence: ready.recurrence }),
-			);
-		}
-		return draftSummaryFallback(draft);
-	}
-
-	/** Poll/attendance extras: duration, closing, counting, colours, reminders, results. */
+	/** The optional settings that depend on the poll and its answers. */
 	async function optionsPanel(draft: Draft): Promise<Reply> {
 		const rows: ControlRow[] = [];
 		if (draft.kind === "poll") {
-			rows.push([
-				{
-					kind: "select",
-					placeholder: "How long can people vote?",
-					call: call(ACTIONS.duration, { draft: draft.id }),
-					arg: "duration",
-					options: DURATIONS.map((d) => ({
-						label: `Open for ${d}`,
-						value: d,
-						...(pollHours(d) === draft.durationHours ? { selected: true } : {}),
-					})),
-				},
-			]);
 			rows.push([
 				button(`Several answers: ${draft.multiple ? "on" : "off"}`, ACTIONS.toggle, {
 					draft: draft.id,
@@ -995,35 +960,6 @@ export function createSchedulesFeature(deps: SchedulesDeps): Feature {
 		}
 		if (draft.kind === "attendance") {
 			const resultsChannel = destination(draft, draft.results?.channel);
-			if (draft.closeMode === "duration") {
-				rows.push([
-					{
-						kind: "select",
-						placeholder: "How long can people vote?",
-						call: call(ACTIONS.duration, { draft: draft.id }),
-						arg: "duration",
-						options: DURATIONS.map((d) => ({
-							label: `Open for ${d}`,
-							value: d,
-							...(pollHours(d) === draft.durationHours ? { selected: true } : {}),
-						})),
-					},
-				]);
-			} else {
-				rows.push([
-					{
-						kind: "select",
-						placeholder: "Which day does it close?",
-						call: call(ACTIONS.closeWeekday, { draft: draft.id }),
-						arg: "weekday",
-						options: WEEKDAYS.map((day) => ({
-							label: `Closes on ${WEEKDAY_NAMES[day]}`,
-							value: day,
-							...(draft.closeWeekday === day ? { selected: true } : {}),
-						})),
-					},
-				]);
-			}
 			const answers = tryAttendanceAnswers(draft.answers);
 			if (answers) {
 				const counting = countingOf(draft, answers.length);
@@ -1044,15 +980,6 @@ export function createSchedulesFeature(deps: SchedulesDeps): Feature {
 				]);
 			}
 			rows.push([
-				button(
-					draft.closeMode === "duration"
-						? "Closing: duration mode"
-						: draft.closeWeekday && draft.closeTime
-							? `Closing: ${WEEKDAY_NAMES[draft.closeWeekday]} ${draft.closeTime}`
-							: "Closing: day & time (not set)",
-					ACTIONS.closeTime,
-					{ draft: draft.id },
-				),
 				button(
 					draft.reminder
 						? `Reminders: daily at ${reminderClock(draft.reminder.at)}`
@@ -1088,46 +1015,17 @@ export function createSchedulesFeature(deps: SchedulesDeps): Feature {
 			embeds: [
 				{
 					title: "Poll options",
-					description: "These only apply to this poll. **← Back to draft** when you're done.",
+					description: [
+						draft.kind === "attendance"
+							? "Choose which answers count as coming. Use **Colours** for the answer buttons and **Results** to post totals at closing or earlier that day."
+							: "**Several answers** lets people vote for more than one choice.",
+						"Turn on **Reminders** to post a daily link while voting is open.",
+						"Use **← Back to draft** to review and save.",
+					].join("\n\n"),
 					accent: "brand",
 				},
 			],
 			controls: rows,
-		};
-	}
-
-	/** Once or repeating? — first timing question (#303). */
-	function timingKindPanel(draft: Draft): Reply {
-		return {
-			private: true,
-			embeds: [
-				{
-					title: "Once or repeating?",
-					description: "Pick how often it posts. The next step asks only for what that needs.",
-					accent: "brand",
-				},
-			],
-			controls: [
-				REPEATS.slice(0, 3).map((r) =>
-					button(
-						REPEAT_LABELS[r],
-						ACTIONS.timingKind,
-						{ draft: draft.id, repeat: r },
-						r === draft.repeat ? "primary" : "secondary",
-					),
-				),
-				[
-					...REPEATS.slice(3).map((r) =>
-						button(
-							REPEAT_LABELS[r],
-							ACTIONS.timingKind,
-							{ draft: draft.id, repeat: r },
-							r === draft.repeat ? "primary" : "secondary",
-						),
-					),
-					button("← Back", ACTIONS.draftView, { draft: draft.id }),
-				],
-			],
 		};
 	}
 
@@ -1137,161 +1035,96 @@ export function createSchedulesFeature(deps: SchedulesDeps): Feature {
 		return (schedule && nextRun(schedule, zone, at)) ?? fallback;
 	}
 
-	function contentForm(draft: Draft): Form {
+	/** One form for creation, corrections and edits. The preview always precedes Save. */
+	function detailsForm(draft: Draft): Form {
 		const attending = draft.kind === "attendance";
+		const fields: FormInput[] = [
+			{
+				kind: "channel",
+				name: "channel",
+				label: "Channel",
+				description:
+					draft.reminder?.channel === "post" && draft.results?.channel === "post"
+						? "The poll, reminders and results go here. You can change their channels in Poll options."
+						: draft.kind === "poll"
+							? "Choose a channel where you can post and create polls. You'll see a preview before saving."
+							: "Choose a channel where you can post. You'll see a preview before saving.",
+				...(draft.channel ? { value: draft.channel.id } : {}),
+			},
+		];
 		if (draft.kind === "message") {
-			return {
-				title: "Content",
-				submit: call(ACTIONS.contented, { draft: draft.id }),
-				fields: [
-					{
-						kind: "text",
-						name: "text",
-						label: "Message",
-						description:
-							"Stored as typed. The draft fills {{date}} and shows mentions; <@id> is a person.",
-						style: "paragraph",
-						maxLength: MAX_MESSAGE_LENGTH,
-						placeholder:
-							"What to post. Markdown works. {{date}} and {{date+2}} fill in when it's posted.",
-						...(draft.text ? { value: draft.text } : {}),
-					},
-				],
-			};
-		}
-		return {
-			title: "Content",
-			submit: call(ACTIONS.contented, { draft: draft.id }),
-			fields: [
+			fields.push({
+				kind: "text",
+				name: "text",
+				label: "Message",
+				description:
+					"Markdown works. {{date}} becomes the posting date. You can add a mention in the preview.",
+				style: "paragraph",
+				maxLength: MAX_MESSAGE_LENGTH,
+				placeholder: "Pizza night on {{date}}!",
+				...(draft.text ? { value: draft.text } : {}),
+			});
+		} else {
+			fields.push(
 				{
 					kind: "text",
 					name: "question",
 					label: "Question",
+					description: "Use {{date}} for the posting date or {{date+2}} for two days later.",
 					style: "short",
 					maxLength: MAX_POLL_QUESTION,
-					placeholder: "Who's coming? {{date}} fills in when it's posted.",
+					placeholder: attending ? "Who's coming?" : "What should we order?",
 					...(draft.question ? { value: draft.question } : {}),
 				},
 				{
 					kind: "text",
 					name: "answers",
-					label: attending
-						? `Answers, one per line (1 to ${MAX_ATTENDANCE_ANSWERS})`
-						: `Answers, one per line (2 to ${MAX_POLL_ANSWERS})`,
-					...(attending
-						? {
-								description:
-									"A button each. Pick which count as coming after this. Pressing one again takes it back.",
-							}
-						: {}),
+					label: "Answers, one per line",
+					description: attending
+						? `1–${MAX_ATTENDANCE_ANSWERS} buttons, up to ${MAX_ATTENDANCE_LABEL} characters each. The first counts as coming unless changed in Poll options.`
+						: `2–${MAX_POLL_ANSWERS} choices, up to ${MAX_POLL_ANSWER} characters each. You can allow multiple votes in Poll options.`,
 					style: "paragraph",
 					maxLength: attending
 						? MAX_ATTENDANCE_ANSWERS * (MAX_ATTENDANCE_LABEL + 1)
 						: MAX_POLL_ANSWERS * (MAX_POLL_ANSWER + 1),
-					placeholder: attending ? "Coming\nNot coming" : "Yes\nNo\nMaybe",
+					placeholder: attending ? "Coming\nNot coming" : "Pizza\nPasta",
 					...(draft.answers ? { value: draft.answers } : {}),
 				},
-			],
-		};
-	}
-
-	function channelForm(draft: Draft): Form {
-		return {
-			title: "Channel",
-			submit: call(ACTIONS.channeled, { draft: draft.id }),
-			fields: [
-				{
-					kind: "channel",
-					name: "channel",
-					label: "Channel",
-					description: "Where to post it. You need to be able to post there yourself.",
-					...(draft.channel ? { value: draft.channel.id } : {}),
-				},
-			],
-		};
-	}
-
-	function timingForm(draft: Draft, repeat: Repeat): Form {
-		if (repeat === "once") {
-			return {
-				title: "When",
-				submit: call(ACTIONS.timed, { draft: draft.id, repeat }),
-				fields: [
-					{
-						kind: "text",
-						name: "when",
-						label: "Date and time",
-						description: `In ${zone}. A day, a time or both.`,
-						style: "short",
-						maxLength: 100,
-						placeholder: placeholderOf(WHEN_EXAMPLES),
-						...(draft.when && draft.repeat === "once" ? { value: draft.when } : {}),
-					},
-				],
-			};
+			);
 		}
-		if (repeat === "weekly" || repeat === "fortnightly") {
-			const chosen = new Set(draft.days ?? []);
-			return {
-				title: REPEAT_LABELS[repeat],
-				submit: call(ACTIONS.timed, { draft: draft.id, repeat }),
-				fields: [
-					{
-						kind: "checkboxes",
-						name: "days",
-						label: "Which days?",
-						description: "No separate date — the next run is taken from these and the time.",
-						options: WEEKDAYS.map((day) => ({
-							label: WEEKDAY_NAMES[day],
-							value: day,
-							...(chosen.has(day) ? { selected: true } : {}),
-						})),
-					},
-					{
-						kind: "text",
-						name: "time",
-						label: "Time",
-						description: `Time of day in ${zone}.`,
-						style: "short",
-						maxLength: 20,
-						placeholder: placeholderOf(["08:00", "8am", "19:00"]),
-						...(draft.time ? { value: draft.time } : {}),
-					},
-				],
-			};
+		fields.push({
+			kind: "text",
+			name: "when",
+			label: "Post when",
+			description: `In ${zone}. Use “Fri 9am” once, “every Fri 9am” weekly or “monthly 14th 9am”.`,
+			style: "short",
+			maxLength: 150,
+			placeholder: "tomorrow 09:00 · every Mon, Wed 09:00 · every other Fri 09:00",
+			...(draft.when ? { value: draft.when } : {}),
+		});
+		if (draft.kind !== "message") {
+			fields.push({
+				kind: "text",
+				name: "closing",
+				label: "Voting closes",
+				description: attending
+					? "Use “1 day” for 24 hours after posting or “Wed 17:00” for the next Wednesday at 17:00."
+					: "How long after posting people can vote. Use whole hours, from 1 hour to 32 days.",
+				style: "short",
+				maxLength: 60,
+				placeholder: attending ? "8 hours · 1 day · Wednesday at 5pm" : "8 hours · 1 day · 2 weeks",
+				...(draft.closing ? { value: draft.closing } : {}),
+			});
 		}
 		return {
-			title: REPEAT_LABELS[repeat],
-			submit: call(ACTIONS.timed, { draft: draft.id, repeat }),
-			fields: [
-				{
-					kind: "text",
-					name: "when",
-					label: "Day of the month",
-					description: "1–31. The next run is taken from this and the time.",
-					style: "short",
-					maxLength: 10,
-					placeholder: placeholderOf(["14", "1st", "the 3rd"]),
-					...(draft.when && (draft.repeat === "monthly" || draft.repeat === "every-2-months")
-						? { value: draft.when }
-						: {}),
-				},
-				{
-					kind: "text",
-					name: "time",
-					label: "Time",
-					description: `Time of day in ${zone}.`,
-					style: "short",
-					maxLength: 20,
-					placeholder: placeholderOf(["08:00", "8am", "19:00"]),
-					...(draft.time ? { value: draft.time } : {}),
-				},
-			],
+			title: `${draft.editing ? "Edit" : "New"} ${WHAT[draft.kind]}`,
+			submit: call(ACTIONS.preview, { draft: draft.id }),
+			fields,
 		};
 	}
 
 	function remindersForm(draft: Draft): Form {
-		const channel = destination(draft, draft.reminder?.channel);
+		const channel = draft.reminder ? destination(draft, draft.reminder.channel) : draft.channel;
 		return {
 			title: "Reminders",
 			submit: call(ACTIONS.reminded, { draft: draft.id }),
@@ -1311,10 +1144,7 @@ export function createSchedulesFeature(deps: SchedulesDeps): Feature {
 					kind: "channel",
 					name: "remind-in",
 					label: "Remind people in",
-					description:
-						draft.reminder?.channel === "post" && !channel
-							? "Leave empty to use the poll channel when you pick it."
-							: "Where to post the reminder. You need to be able to post there yourself.",
+					description: "Choose a channel you can post in if you set a reminder time.",
 					required: false,
 					...(channel ? { value: channel.id } : {}),
 				},
@@ -1332,6 +1162,7 @@ export function createSchedulesFeature(deps: SchedulesDeps): Feature {
 				name: `colour-${i}`,
 				// Answers are at most 40 characters, which fits a field's label.
 				label,
+				description: "Choose the colour of this answer's button. Colour does not affect the count.",
 				options: ATTENDANCE_COLOURS.map((colour) => ({
 					label: COLOUR_NAMES[colour],
 					value: colour,
@@ -1344,7 +1175,8 @@ export function createSchedulesFeature(deps: SchedulesDeps): Feature {
 	function resultsForm(draft: Draft): Form {
 		const results = draft.results;
 		const channel = destination(draft, results?.channel);
-		const tokens = "{{count}}, {{names}}, {{question}}, {{link}} and {{date}} fill in.";
+		const tokens =
+			"Leave blank for the example or use {{count}}, {{names}}, {{question}}, {{link}} and {{date}}.";
 		return {
 			title: "Results",
 			submit: call(ACTIONS.resulted, { draft: draft.id }),
@@ -1354,9 +1186,7 @@ export function createSchedulesFeature(deps: SchedulesDeps): Feature {
 					name: "results-in",
 					label: "Post the results in",
 					description:
-						results?.channel === "post" && !channel
-							? "Leave empty to use the poll channel when you pick it. Clear all fields to turn results off."
-							: "You need to be able to post there yourself. Empty for no results posts.",
+						"Choose a channel for final totals and any earlier count. Clear the channel to turn both off.",
 					required: false,
 					...(channel ? { value: channel.id } : {}),
 				},
@@ -1364,7 +1194,7 @@ export function createSchedulesFeature(deps: SchedulesDeps): Feature {
 					kind: "text",
 					name: "status-at",
 					label: "Totals so far at",
-					description: `A time of day in ${zone}, on the day it closes. Empty for none.`,
+					description: `On closing day, while voting is open (${zone}). Leave blank for final totals only.`,
 					style: "short",
 					maxLength: 20,
 					placeholder: placeholderOf(["17:00", "5pm"]),
@@ -1431,43 +1261,6 @@ export function createSchedulesFeature(deps: SchedulesDeps): Feature {
 		};
 	}
 
-	function closeTimeForm(draft: Draft): Form {
-		return {
-			title: "Closing",
-			submit: call(ACTIONS.closeTimed, { draft: draft.id }),
-			fields: [
-				{
-					kind: "radio",
-					name: "mode",
-					label: "Closes",
-					options: [
-						{
-							label: "Duration from post time (1 hour, 1 day, 1 week…)",
-							value: "duration",
-							...(draft.closeMode === "duration" ? { selected: true } : {}),
-						},
-						{
-							label: "Fixed weekday and time (e.g. Wednesday 23:59)",
-							value: "day-time",
-							...(draft.closeMode === "day-time" ? { selected: true } : {}),
-						},
-					],
-				},
-				{
-					kind: "text",
-					name: "time",
-					label: "Closing time",
-					description: `A time of day in ${zone}. Only for day & time mode.`,
-					style: "short",
-					maxLength: 20,
-					placeholder: placeholderOf(["23:59", "11:59pm"]),
-					required: false,
-					...(draft.closeTime ? { value: draft.closeTime } : {}),
-				},
-			],
-		};
-	}
-
 	/** Back to the home list, saying why, when a draft has gone. */
 	const draftGone = (ctx: ScheduleContext): ActionResult => ({
 		reply: home(ctx, 0, `⚠️ ${SCHEDULE_MESSAGES.draftGone}`),
@@ -1493,7 +1286,7 @@ export function createSchedulesFeature(deps: SchedulesDeps): Feature {
 		try {
 			ready = await evaluate(draft, visible, at);
 		} catch (error) {
-			if (error instanceof UserFacingError) return draftPanel(draft, visible);
+			if (error instanceof UserFacingError) return draftPanel(draft, visible, error);
 			throw error;
 		}
 		const { start, recurrence, post, channel, name, retimed, reminder, results } = ready;
@@ -1586,11 +1379,50 @@ export function createSchedulesFeature(deps: SchedulesDeps): Feature {
 		options,
 		handler: async (ctx) => handler(ctx),
 	});
+	// Keep every destination on the draft before validation, including a new
+	// channel on a failed submission. A correction must recheck it before refill.
+	function submittedReminder(ctx: ScheduleContext, draft: Draft) {
+		if (draft.kind === "message") throw new UserFacingError("Reminders only work for polls.");
+		const at = String(ctx.args["remind-at"] ?? "").trim();
+		const channel = pickedDestination(draft, draft.reminder?.channel, ctx.channels["remind-in"]);
+		return drafts.update(draft, { reminder: at ? { at, channel } : undefined });
+	}
+
+	function submittedResults(ctx: ScheduleContext, draft: Draft) {
+		if (draft.kind !== "attendance")
+			throw new UserFacingError("Results only work for attendance polls.");
+		const text = (name: string) => String(ctx.args[name] ?? "").trim();
+		const at = text("status-at");
+		const statusText = text("status-text");
+		const closedText = text("closed-text");
+		const channel = pickedDestination(draft, draft.results?.channel, ctx.channels["results-in"]);
+		// Clearing an existing channel switches results off. Keep unfinished new settings for Fix it.
+		const incomplete = !draft.results?.channel && (at || statusText || closedText);
+		return drafts.update(draft, {
+			results: channel || incomplete ? { at, statusText, closedText, channel } : undefined,
+		});
+	}
+
+	function submittedDraft(ctx: ScheduleContext, draft: Draft) {
+		return drafts.update(draft, {
+			channel: ctx.channels.channel,
+			when: String(ctx.args.when),
+			...(draft.kind === "message"
+				? { text: String(ctx.args.text ?? "") }
+				: {
+						question: String(ctx.args.question ?? ""),
+						answers: String(ctx.args.answers ?? ""),
+						closing: String(ctx.args.closing ?? ""),
+					}),
+		});
+	}
+
 	/** An action on one of the caller's drafts; an expired one goes back to the list. */
 	const onDraft = (
 		name: string,
 		options: readonly CommandOption[],
 		handler: (ctx: ScheduleContext, draft: Draft) => Promise<ActionResult> | ActionResult,
+		submit?: (ctx: ScheduleContext, draft: Draft) => Draft,
 	) =>
 		action(name, [draftId, ...options], async (input) => {
 			// Forms, previews and Cancel can all redisplay saved text or destinations.
@@ -1598,6 +1430,14 @@ export function createSchedulesFeature(deps: SchedulesDeps): Feature {
 			const { visible } = ctx;
 			const draft = ownDraft(ctx);
 			if (!draft) return draftGone(ctx);
+			// A temporary lookup failure may keep the owner's inputs in memory, but
+			// must never show them or save anything. Retry only checks the preview.
+			if (!visible) {
+				if (submit) return retryPreview(submit(ctx, draft));
+				if (name === ACTIONS.draftView || name === ACTIONS.save) return retryPreview(draft);
+				// A private refusal leaves the current controls in place.
+				throw new UserFacingError(SCHEDULE_MESSAGES.lookupFailed);
+			}
 			const schedule = draft.editing ? deps.store.get(draft.editing) : undefined;
 			const channels = [
 				...(draft.sourceChannels ?? []),
@@ -1607,7 +1447,6 @@ export function createSchedulesFeature(deps: SchedulesDeps): Feature {
 				...Object.values(ctx.channels).map((channel) => channel.id),
 			];
 			if (
-				!visible ||
 				channels.some((id) => id !== undefined && !visible.has(id)) ||
 				(schedule && (!owns(schedule, ctx.principal) || !canPreview(schedule, visible)))
 			) {
@@ -1615,7 +1454,18 @@ export function createSchedulesFeature(deps: SchedulesDeps): Feature {
 					reply: unavailable(schedule && owns(schedule, ctx.principal) ? schedule : undefined),
 				};
 			}
-			return handler(ctx, draft);
+			const current = submit ? submit(ctx, draft) : draft;
+			try {
+				return await handler(ctx, current);
+			} catch (error) {
+				if (error instanceof ChannelCheckFailed) {
+					deps.reporter.captureBackground(error, "schedules", ctx.principal);
+					return retryPreview(current);
+				}
+				if (error instanceof PollOptionError)
+					return { reply: await draftPanel(current, visible, error) };
+				throw error;
+			}
 		});
 	/** Read after the lookup so an edit or deletion during it takes effect immediately. */
 	const onSchedule = (
@@ -1664,26 +1514,34 @@ export function createSchedulesFeature(deps: SchedulesDeps): Feature {
 					required: true,
 					choices: ["message", "poll", "attendance"],
 				},
+				{
+					name: "preset",
+					description: "Attendance preset",
+					type: "string",
+					choices: ATTENDANCE_PRESETS,
+				},
 			],
-			async (ctx) => {
+			(ctx) => {
+				const kind =
+					ctx.args.kind === "poll" || ctx.args.kind === "attendance" ? ctx.args.kind : "message";
+				const preset = ctx.args.preset as AttendancePreset | undefined;
+				if (preset && kind !== "attendance")
+					throw new UserFacingError("Presets are for attendance polls.");
 				const draft = drafts.create({
 					owner: actorRef(ctx.principal),
-					kind:
-						ctx.args.kind === "poll" || ctx.args.kind === "attendance" ? ctx.args.kind : "message",
+					kind,
 					when: "",
-					time: "",
-					repeat: "once",
 					text: "",
-					question: "",
-					answers: "",
-					closeMode: "duration",
-					durationHours: 24,
+					question: kind === "attendance" ? "Who's coming?" : "",
+					answers: kind === "attendance" ? "Coming\nNot coming" : "",
+					closing: "1 day",
 					multiple: false,
+					...(preset ? attendancePreset(preset) : {}),
 				});
-				return { reply: await draftPanel(draft) };
+				return { form: detailsForm(draft) };
 			},
 		),
-		onSchedule(ACTIONS.edit, async (ctx, schedule) => {
+		onSchedule(ACTIONS.edit, (ctx, schedule) => {
 			const next = nextRun(schedule, zone, now());
 			if (!next) throw new UserFacingError(SCHEDULE_MESSAGES.nothingLeft);
 			const timing = timingFieldsFrom(schedule);
@@ -1696,21 +1554,18 @@ export function createSchedulesFeature(deps: SchedulesDeps): Feature {
 					id: schedule.channelId,
 					name: schedule.channelName,
 				},
-				...timing,
+				when: postingText(timing),
+				timingAsShown: timing.timingAsShown,
+				savedStart: timing.savedStart,
 				text: schedule.post.kind === "message" ? schedule.post.text : "",
 				question: schedule.post.kind === "message" ? "" : schedule.post.question,
 				answers: answersText(schedule.post),
-				closeMode:
-					schedule.post.kind === "attendance" && schedule.post.closeAt ? "day-time" : "duration",
-				durationHours:
+				closing:
 					schedule.post.kind === "message"
-						? 24
-						: schedule.post.kind === "poll"
-							? schedule.post.durationHours
-							: (schedule.post.durationHours ?? 24),
-				closeWeekday:
-					schedule.post.kind === "attendance" ? schedule.post.closeAt?.weekday : undefined,
-				closeTime: schedule.post.kind === "attendance" ? schedule.post.closeAt?.time : undefined,
+						? ""
+						: schedule.post.kind === "attendance" && schedule.post.closeAt
+							? closingText(schedule.post.closeAt)
+							: durationLabel(schedule.post.durationHours ?? 24),
 				multiple: schedule.post.kind === "poll" && schedule.post.multiple,
 				...(schedule.post.kind === "attendance"
 					? {
@@ -1738,194 +1593,29 @@ export function createSchedulesFeature(deps: SchedulesDeps): Feature {
 						}
 					: {}),
 			});
-			return { reply: await draftPanel(draft, ctx.visible) };
+			return { form: detailsForm(draft) };
 		}),
 		onDraft(ACTIONS.draftView, [], async (ctx, draft) => ({
 			reply: await draftPanel(draft, ctx.visible),
 		})),
-		onDraft(ACTIONS.content, [], (_, draft) => ({ form: contentForm(draft) })),
+		onDraft(ACTIONS.details, [], (_, draft) => ({ form: detailsForm(draft) })),
 		onDraft(
-			ACTIONS.contented,
+			ACTIONS.preview,
 			[
+				{ name: "channel", description: "Where to post", type: "channel", required: true },
+				{ name: "when", description: "Posting schedule", type: "string", required: true },
 				{ name: "text", description: "Message", type: "string" },
 				{ name: "question", description: "Question", type: "string" },
 				{ name: "answers", description: "Answers", type: "string" },
+				{ name: "closing", description: "When voting ends", type: "string" },
 			],
-			async (ctx, draft) => {
-				const updated = drafts.update(
-					draft,
-					draft.kind === "message"
-						? { text: String(ctx.args.text ?? "") }
-						: {
-								question: String(ctx.args.question ?? ""),
-								answers: String(ctx.args.answers ?? ""),
-							},
-				);
-				return { reply: await draftPanel(updated, ctx.visible) };
-			},
-		),
-		onDraft(ACTIONS.channelEdit, [], (_, draft) => ({ form: channelForm(draft) })),
-		onDraft(
-			ACTIONS.channeled,
-			[{ name: "channel", description: "Where", type: "channel", required: true }],
-			async (ctx, draft) => {
-				const updated = drafts.update(draft, { channel: ctx.channels.channel });
-				return { reply: await draftPanel(updated, ctx.visible) };
-			},
-		),
-		onDraft(ACTIONS.timing, [], async (_, draft) => ({ reply: timingKindPanel(draft) })),
-		onDraft(
-			ACTIONS.timingKind,
-			[
-				{
-					name: "repeat",
-					description: "Once or repeating",
-					type: "string",
-					required: true,
-					choices: REPEATS,
-				},
-			],
-			(ctx, draft) => {
-				const repeat = String(ctx.args.repeat) as Repeat;
-				if (!REPEATS.includes(repeat)) throw new UserFacingError("Pick how often it posts.");
-				return { form: timingForm(draft, repeat) };
-			},
-		),
-		onDraft(
-			ACTIONS.timed,
-			[
-				{
-					name: "repeat",
-					description: "Once or repeating",
-					type: "string",
-					required: true,
-					choices: REPEATS,
-				},
-				{ name: "when", description: "When", type: "string" },
-				{ name: "time", description: "Time", type: "string" },
-				{ name: "days", description: "Which days", type: "string" },
-			],
-			async (ctx, draft) => {
-				const repeat = String(ctx.args.repeat) as Repeat;
-				if (!REPEATS.includes(repeat)) throw new UserFacingError("Pick how often it posts.");
-				const days =
-					repeat === "weekly" || repeat === "fortnightly"
-						? parseDays(String(ctx.args.days ?? ""))
-						: undefined;
-				if ((repeat === "weekly" || repeat === "fortnightly") && (!days || days.length === 0)) {
-					throw new UserFacingError(SCHEDULE_MESSAGES.needDays);
-				}
-				const when = String(ctx.args.when ?? "");
-				const time = String(ctx.args.time ?? "");
-				const updated = drafts.update(draft, {
-					repeat,
-					when: repeat === "weekly" || repeat === "fortnightly" ? "" : when,
-					time: repeat === "once" ? "" : time,
-					days,
-				});
-				return { reply: await draftPanel(updated, ctx.visible) };
-			},
+			async (ctx, draft) => ({ reply: await draftPanel(draft, ctx.visible) }),
+			submittedDraft,
 		),
 		onDraft(ACTIONS.options, [], async (_, draft) => {
 			if (draft.kind === "message") throw new UserFacingError("Poll options are for polls.");
 			return { reply: await optionsPanel(draft) };
 		}),
-		onDraft(
-			ACTIONS.preset,
-			[
-				{
-					name: "preset",
-					description: "Which preset",
-					type: "string",
-					required: true,
-					choices: ATTENDANCE_PRESETS,
-				},
-			],
-			async (ctx, draft) => {
-				if (draft.kind !== "attendance") {
-					throw new UserFacingError("Presets are for attendance polls.");
-				}
-				const preset = String(ctx.args.preset) as AttendancePreset;
-				if (!ATTENDANCE_PRESETS.includes(preset)) {
-					throw new UserFacingError("Pick a preset.");
-				}
-				const updated = drafts.update(draft, applyAttendancePreset(draft, preset));
-				return {
-					reply: await draftPanel(
-						updated,
-						ctx.visible,
-						`Applied **${PRESET_LABELS[preset]}**: ${presetDescription(preset)}. Adjust anything you like.`,
-					),
-				};
-			},
-		),
-		onDraft(
-			ACTIONS.days,
-			[{ name: "days", description: "Which days", type: "string", required: true }],
-			async (ctx, draft) => {
-				const days = parseDays(String(ctx.args.days));
-				if (!days || days.length === 0) throw new UserFacingError("Choose at least one day.");
-				return { reply: await optionsPanel(drafts.update(draft, { days })) };
-			},
-		),
-		onDraft(
-			ACTIONS.duration,
-			[
-				{
-					name: "duration",
-					description: "How long",
-					type: "string",
-					required: true,
-					choices: DURATIONS,
-				},
-			],
-			async (ctx, draft) => {
-				const durationHours = pollHours(String(ctx.args.duration)) as number;
-				return { reply: await optionsPanel(drafts.update(draft, { durationHours })) };
-			},
-		),
-		onDraft(
-			ACTIONS.closeWeekday,
-			[
-				{
-					name: "weekday",
-					description: "Which day",
-					type: "string",
-					required: true,
-					choices: WEEKDAYS,
-				},
-			],
-			async (ctx, draft) => {
-				const weekday = String(ctx.args.weekday) as Weekday;
-				if (!WEEKDAYS.includes(weekday)) throw new UserFacingError("Pick a day.");
-				return {
-					reply: await optionsPanel(drafts.update(draft, { closeWeekday: weekday })),
-				};
-			},
-		),
-		onDraft(ACTIONS.closeTime, [], (_, draft) => {
-			if (draft.kind !== "attendance") {
-				throw new UserFacingError("Day & time closing is only for attendance polls.");
-			}
-			return { form: closeTimeForm(draft) };
-		}),
-		onDraft(
-			ACTIONS.closeTimed,
-			[
-				{ name: "mode", description: "Mode", type: "string", required: true },
-				{ name: "time", description: "Time", type: "string" },
-			],
-			async (ctx, draft) => {
-				if (draft.kind !== "attendance") {
-					throw new UserFacingError("Day & time closing is only for attendance polls.");
-				}
-				const mode = String(ctx.args.mode) === "day-time" ? "day-time" : "duration";
-				const closeTime = mode === "day-time" ? String(ctx.args.time ?? "").trim() : undefined;
-				return {
-					reply: await optionsPanel(drafts.update(draft, { closeMode: mode, closeTime })),
-				};
-			},
-		),
 		onDraft(
 			ACTIONS.toggle,
 			[
@@ -2005,22 +1695,10 @@ export function createSchedulesFeature(deps: SchedulesDeps): Feature {
 				{ name: "closed-text", description: "When it closes", type: "string" },
 			],
 			async (ctx, draft) => {
-				const text = (name: string) =>
-					typeof ctx.args[name] === "string" ? (ctx.args[name] as string).trim() : "";
-				const at = text("status-at");
-				const statusText = text("status-text");
-				const closedText = text("closed-text");
-				const channel = pickedDestination(
-					draft,
-					draft.results?.channel,
-					ctx.channels["results-in"],
-					Boolean(at || statusText || closedText),
-				);
-				const updated = drafts.update(draft, {
-					results: channel ? { at, statusText, closedText, channel } : undefined,
-				});
-				return { reply: await optionsPanel(updated) };
+				await checkResults(draft, ctx.visible);
+				return { reply: await optionsPanel(draft) };
 			},
+			submittedResults,
 		),
 		onDraft(
 			ACTIONS.reminded,
@@ -2029,18 +1707,10 @@ export function createSchedulesFeature(deps: SchedulesDeps): Feature {
 				{ name: "remind-in", description: "Where", type: "channel" },
 			],
 			async (ctx, draft) => {
-				const at = typeof ctx.args["remind-at"] === "string" ? ctx.args["remind-at"].trim() : "";
-				const channel = pickedDestination(
-					draft,
-					draft.reminder?.channel,
-					ctx.channels["remind-in"],
-					at !== "",
-				);
-				const updated = drafts.update(draft, {
-					reminder: at === "" ? undefined : { at, channel },
-				});
-				return { reply: await optionsPanel(updated) };
+				await checkReminder(draft, ctx.visible);
+				return { reply: await optionsPanel(draft) };
 			},
+			submittedReminder,
 		),
 		onDraft(ACTIONS.mention, [], (_, draft) => ({ form: mentionForm(draft) })),
 		onDraft(
@@ -2151,34 +1821,6 @@ export function withMention(text: string, userId: string): string {
 	return trimmed === "" ? `<@${userId}>` : `${trimmed} <@${userId}>`;
 }
 
-function postSettings(draft: Draft): ChannelPost {
-	if (draft.kind === "attendance") {
-		if (draft.closeMode === "day-time" && draft.closeWeekday && draft.closeTime) {
-			return {
-				kind: "attendance",
-				question: draft.question,
-				answers: attendanceAnswers(draft, tryAttendanceAnswers(draft.answers) ?? []),
-				closeAt: { weekday: draft.closeWeekday, time: draft.closeTime },
-			};
-		}
-		return {
-			kind: "attendance",
-			question: draft.question,
-			answers: attendanceAnswers(draft, tryAttendanceAnswers(draft.answers) ?? []),
-			durationHours: draft.durationHours,
-		};
-	}
-	return draft.kind === "message"
-		? { kind: "message", text: draft.text }
-		: {
-				kind: "poll",
-				question: draft.question,
-				answers: [],
-				durationHours: draft.durationHours,
-				multiple: draft.multiple,
-			};
-}
-
 function describeWhat(post: ChannelPost): string {
 	if (post.kind === "attendance") {
 		const counted = post.answers.filter((a) => a.counts).map((a) => `“${escapeMarkdown(a.label)}”`);
@@ -2190,12 +1832,6 @@ function describeWhat(post: ChannelPost): string {
 	return post.kind === "message"
 		? "A message"
 		: `A poll open for ${durationLabel(post.durationHours)}, ${post.multiple ? "several answers allowed" : "one answer each"}`;
-}
-
-function ordinal(n: number): string {
-	const tens = n % 100;
-	if (tens >= 11 && tens <= 13) return `${n}th`;
-	return `${n}${{ 1: "st", 2: "nd", 3: "rd" }[n % 10] ?? "th"}`;
 }
 
 const capitalise = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
@@ -2293,10 +1929,6 @@ function reminderClock(typed: string): string {
 /** "Every day at 18:00 (Europe/Amsterdam) in #general, while the poll is open" */
 function describeReminder(reminder: PollReminder, zone: string): string {
 	return `Every day at ${reminder.at} (${zone}) in #${escapeMarkdown(reminder.channelName)}, while the poll is open`;
-}
-
-function durationLabel(hours: number): string {
-	return DURATIONS.find((d) => pollHours(d) === hours) ?? formatMinutes(hours * 60);
 }
 
 /** The stored post with tokens filled as of the next occurrence (or `now`). */
