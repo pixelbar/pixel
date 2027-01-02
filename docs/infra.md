@@ -25,7 +25,7 @@ West Europe, subscription in bootstrap / env variables. Live **`pixel-dev`** is 
 | App | `pixel-dev` / `pixel-prod` | `min = max` replicas **1**, `revision_mode = Single`, ingress **none** |
 | Image | `ghcr.io/pixelbar/pixel:<sha>` (public) | No `.env`, no access YAML. Azure `dev` is rolled by `just deploy dev` or the Deploy dev workflow; `prod` by the Release workflow after approval |
 
-**CD:** `just deploy dev` on a laptop builds linux/amd64, pushes GHCR, `az containerapp update` on `pixel-dev` with min=max=1, then `just register dev`. The Deploy dev workflow does the same from a pushed branch or same-repo PR when a maintainer runs it ([ADR 0018](adr/0018-deploy-dev-workflow.md)). Merges to `main` publish GHCR (`:<sha>` and `:main`) and Sentry source maps. They do **not** roll `pixel-prod`. A Release rebuilds from the bumped commit (`:vX.Y.Z`), publishes the docs site, and requests one Environment `prod` approval. The `prod-cd` job rolls `pixel-prod` to the release image, checks the image and replica settings, then registers slash commands (fallback `just register prod`).
+**CD:** `just deploy dev` on a laptop builds linux/amd64, pushes GHCR, `az containerapp update` on `pixel-dev` with min=max=1, then `just register dev`. The Deploy dev workflow does the same from a pushed branch or same-repo PR. One Environment `dev` approval covers deployment and registration ([ADR 0018](adr/0018-deploy-dev-workflow.md)). Merges to `main` publish GHCR (`:<sha>` and `:main`) and Sentry source maps. They do **not** roll `pixel-prod`. A Release rebuilds from the bumped commit (`:vX.Y.Z`), publishes the docs site, and requests one Environment `prod` approval. The `prod-cd` job rolls `pixel-prod` to the release image, checks the image and replica settings, then registers slash commands (fallback `just register prod`).
 
 ## Terraform permissions
 
@@ -59,7 +59,7 @@ flowchart LR
     TFW["Terraform: backend-free validation"]
     PLAN["Approved main checks<br/>dev-plan and prod-plan"]
     DEPDEV["Deploy dev (manual): check, GHCR :sha + :dev,<br/>roll pixel-dev, register dev commands"]
-    ENVDEV["Environment dev<br/>ARM_* for deployment"]
+    ENVDEV["Environment dev<br/>One approval for deploy and registration"]
     ENVPROD["Environment prod<br/>reviewers + ARM_*"]
     SRC --> CI
     SRC --> CD --> GHCR
