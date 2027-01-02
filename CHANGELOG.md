@@ -9,8 +9,14 @@ Until 1.0.0, releases stay on 0.x: `Added` bumps minor, `Fixed`/`Changed` (and t
 
 ## [Unreleased]
 
+### Added
+
+- **/schedule** opens one form for the channel, content, posting schedule and voting deadline. **Fix it** keeps your answers. The preview shows the next post and closing time before you save. Two attendance presets are available, and the list shows the latest delivery outcome (#303, #304).
+
 ### Fixed
 
+- **/schedule** uses the selected weekdays and time for weekly repeats, including when you move the first post to an earlier weekday. Edits preserve fortnightly alignment and the intended day of the month. Edit logs include the start, recurrence and weekdays (#301, #304).
+- **/schedule** rechecks your channel permissions on Save and delivers posts that become due during the check. Delivery history is stored separately so previous releases can still read schedules after a rollback (#304).
 - **Door control after a missing `home-switches.state`:** Pixel still starts with doors and the gate off (the deliberate fail-closed from #288), but now logs `home.kind_switch_missing` so operators can see why. `/park`'s `parking.gate_failed` log message matches the real reason (for example `off`) instead of always saying "not confirmed" (#299, Sentry PIXEL-2V).
 
 ### Changed

@@ -70,15 +70,30 @@ describe("the Discord poster", () => {
 		const fetchGuild = vi.fn(async () => guild);
 		const client = { guilds: { fetch: fetchGuild } } as unknown as Client<true>;
 		const poster = createDiscordPoster(client, GUILD);
-		expect(await poster.visibleChannels(`other:${CREATOR}`)).toEqual(new Set());
+		expect(await poster.visibleChannels(`other:${CREATOR}`)).toEqual(new Map());
 		expect(fetchGuild).not.toHaveBeenCalled();
-		expect(await poster.visibleChannels(`discord:${CREATOR}`)).toEqual(new Set([CHANNEL, "news"]));
+		expect(await poster.visibleChannels(`discord:${CREATOR}`)).toEqual(
+			new Map(
+				[CHANNEL, "news"].map((id) => [
+					id,
+					{ canPost: false, canMentionEveryone: false, canCreatePolls: false },
+				]),
+			),
+		);
 		expect(fetchGuild).toHaveBeenCalledWith(expect.objectContaining({ guild: GUILD, force: true }));
 		expect(guild.members.fetch).toHaveBeenCalledWith({ user: CREATOR, force: true });
+		permissionsFor.mockReturnValue(
+			new PermissionsBitField([ViewChannel, SendMessages, PermissionFlagsBits.SendPolls]),
+		);
+		expect((await poster.visibleChannels(`discord:${CREATOR}`)).get(CHANNEL)).toEqual({
+			canPost: true,
+			canCreatePolls: true,
+			canMentionEveryone: false,
+		});
 		permissionsFor.mockReturnValue(null);
-		expect(await poster.visibleChannels(`discord:${CREATOR}`)).toEqual(new Set());
-		expect(guild.channels.fetch).toHaveBeenCalledTimes(2);
-		expect(guild.members.fetch).toHaveBeenCalledTimes(2);
+		expect(await poster.visibleChannels(`discord:${CREATOR}`)).toEqual(new Map());
+		expect(guild.channels.fetch).toHaveBeenCalledTimes(3);
+		expect(guild.members.fetch).toHaveBeenCalledTimes(3);
 	});
 
 	it("pings who a scheduled message mentions, when its creator could", async () => {

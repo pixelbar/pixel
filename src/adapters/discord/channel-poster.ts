@@ -7,9 +7,11 @@ import type {
 	ChannelPoster,
 	PostOptions,
 } from "../../core/channel-posts.ts";
+import type { ResolvedChannel } from "../../core/command.ts";
 import type { DoorbellMessage } from "../../core/doorbell.ts";
 import { allowedMentionsFor, detectPostMentions } from "../../core/mentions.ts";
 import { missingPermissions } from "./announce-channel.ts";
+import { callerAbilities } from "./args.ts";
 import { attendanceComponents } from "./attendance-buttons.ts";
 import { doorbellComponents } from "./doorbell-buttons.ts";
 
@@ -156,20 +158,7 @@ export function createDiscordPoster(client: Client<true>, guildId: string): Chan
 			const userId = createdBy.slice("discord:".length);
 			try {
 				const member = await channel.guild.members.fetch(userId).catch(() => null);
-				if (member) {
-					const permissions = channel.permissionsFor(member);
-					if (permissions) {
-						const hasViewChannel = permissions.has(PermissionFlagsBits.ViewChannel);
-						const hasSendMessages = permissions.has(PermissionFlagsBits.SendMessages);
-						const isAdmin = permissions.has(PermissionFlagsBits.Administrator);
-						callerPermissions = {
-							canPost: (hasViewChannel && hasSendMessages) || isAdmin,
-							canMentionEveryone:
-								((hasViewChannel && hasSendMessages) || isAdmin) &&
-								(permissions.has(PermissionFlagsBits.MentionEveryone) || isAdmin),
-						};
-					}
-				}
+				if (member) callerPermissions = callerAbilities(channel.permissionsFor(member)?.bitfield);
 			} catch {
 				// If we can't fetch the member, assume no mention permissions
 			}
@@ -181,7 +170,7 @@ export function createDiscordPoster(client: Client<true>, guildId: string): Chan
 	return {
 		async visibleChannels(ref) {
 			const { platform, userId } = splitRef(ref);
-			const visible = new Set<string>();
+			const visible = new Map<string, ResolvedChannel["caller"]>();
 			if (platform !== "discord" || !/^\d{17,20}$/.test(userId)) return visible;
 
 			// Refresh the guild (including roles), the clicker's membership and channel
@@ -193,12 +182,14 @@ export function createDiscordPoster(client: Client<true>, guildId: string): Chan
 			]);
 			for (const channel of channels.values()) {
 				if (
-					channel?.guildId === guildId &&
-					(channel.type === ChannelType.GuildText ||
-						channel.type === ChannelType.GuildAnnouncement) &&
-					channel.permissionsFor(member)?.has(PermissionFlagsBits.ViewChannel)
+					channel?.guildId !== guildId ||
+					(channel.type !== ChannelType.GuildText && channel.type !== ChannelType.GuildAnnouncement)
 				)
-					visible.add(channel.id);
+					continue;
+				const permissions = channel.permissionsFor(member);
+				if (permissions?.has(PermissionFlagsBits.ViewChannel)) {
+					visible.set(channel.id, callerAbilities(permissions.bitfield));
+				}
 			}
 			return visible;
 		},

@@ -451,8 +451,11 @@ describe("ChannelPosts", () => {
 	it("passes checks and posts to the poster the adapter plugged in", async () => {
 		const posts = new ChannelPosts();
 		expect(posts.ready).toBe(false);
+		const visible = new Map([
+			["1", { canPost: true, canCreatePolls: false, canMentionEveryone: false }],
+		]);
 		const poster = {
-			visibleChannels: vi.fn(async () => new Set(["1"])),
+			visibleChannels: vi.fn(async () => visible),
 			check: vi.fn(async () => ({ ok: true as const, name: "g" })),
 			post: vi.fn(async () => ({ url: "https://example.test/m/1", messageId: "1" })),
 			postAttendance: vi.fn(async () => ({ url: "https://example.test/m/2", messageId: "2" })),
@@ -462,7 +465,7 @@ describe("ChannelPosts", () => {
 		};
 		posts.use(poster);
 		expect(posts.ready).toBe(true);
-		expect(await posts.visibleChannels("discord:123")).toEqual(new Set(["1"]));
+		expect(await posts.visibleChannels("discord:123")).toEqual(visible);
 		expect(poster.visibleChannels).toHaveBeenCalledWith("discord:123");
 		poster.visibleChannels.mockRejectedValueOnce(new Error("offline"));
 		expect(await posts.visibleChannels("discord:123")).toBeUndefined();

@@ -53,7 +53,7 @@ function setup() {
 	const posted: ChannelPost[] = [];
 	const clock = { now: NOW };
 	const poster = {
-		visibleChannels: async () => new Set([CHANNEL]),
+		visibleChannels: async () => new Map([[CHANNEL, channel().caller]]),
 		check: vi.fn(async (): Promise<ChannelCheck> => ({ ok: true, name: "general" })),
 		post: vi.fn(async (_id: string, post: ChannelPost) => {
 			posted.push(post);
@@ -120,41 +120,58 @@ function setup() {
 		form: Form,
 		fields: Record<string, string>,
 		picked: ResolvedChannel = channel(),
-	) =>
-		act(
+	) => {
+		const hasChannel = form.fields.some((f) => f.kind === "channel" && f.name === "channel");
+		return act(
 			form.submit.action,
-			{ ...(form.submit.args as Record<string, string>), ...fields, channel: picked.id },
-			{ channels: { channel: picked } },
+			{
+				...(form.submit.args as Record<string, string>),
+				...Object.fromEntries(
+					form.fields.flatMap((f) => (f.kind === "text" && f.value ? [[f.name, f.value]] : [])),
+				),
+				...fields,
+				...(hasChannel ? { channel: picked.id } : {}),
+			},
+			hasChannel ? { channels: { channel: picked } } : {},
 		);
-	return { store, posted, poster, clock, act, click, submit, dispatcher, interpolator, posts };
+	};
+	const openDraft = async () => {
+		const home = await dispatcher.dispatch({
+			actor: who(),
+			command: "schedule",
+			args: {},
+		});
+		return formOf(await click(home.reply, "New message"));
+	};
+	const fillMessage = async (when: string, text: string, picked: ResolvedChannel = channel()) =>
+		replyOf(await submit(await openDraft(), { when, text }, picked));
+	return {
+		store,
+		posted,
+		poster,
+		clock,
+		act,
+		click,
+		submit,
+		dispatcher,
+		interpolator,
+		posts,
+		fillMessage,
+	};
 }
 
 describe("preview vs saved vs posted after edit (#242)", () => {
 	it("fills the draft preview even when the draft can't be saved yet", async () => {
 		const ctx = setup();
-		const home = await ctx.dispatcher.dispatch({
-			actor: actor({ userId: IDS.member, displayName: "Ada" }),
-			command: "schedule",
-			args: {},
-		});
-		const newForm = formOf(await ctx.click(home.reply, "New message"));
 		// Bad when: timing itself fails, so fill uses now().
-		const badWhen = replyOf(
-			await ctx.submit(newForm, {
-				when: "someday",
-				repeat: "once",
-				text: "Hello {{date}}",
-			}),
-		);
+		const badWhen = await ctx.fillMessage("someday", "Hello {{date}}");
 		expect(badWhen.embeds?.[0]?.description).toContain("⚠️");
 		expect(badWhen.text).toBe("Hello 12 October 2026");
 		// Channel refused after timing parsed: fill for the scheduled occurrence, not now().
-		const badChannel = replyOf(
-			await ctx.submit(
-				newForm,
-				{ when: "wed 19:00", repeat: "once", text: "Hello {{date}}" },
-				channel({ canPost: false }),
-			),
+		const badChannel = await ctx.fillMessage(
+			"wed 19:00",
+			"Hello {{date}}",
+			channel({ canPost: false }),
 		);
 		expect(badChannel.embeds?.[0]?.description).toContain("⚠️");
 		expect(badChannel.text).toBe("Hello 14 October 2026");
@@ -163,19 +180,7 @@ describe("preview vs saved vs posted after edit (#242)", () => {
 
 	it("keeps edit preview, saved detail and posted text identical across two edits with tokens and a mention", async () => {
 		const ctx = setup();
-		const home = await ctx.dispatcher.dispatch({
-			actor: actor({ userId: IDS.member, displayName: "Ada" }),
-			command: "schedule",
-			args: {},
-		});
-		const newForm = formOf(await ctx.click(home.reply, "New message"));
-		let draft = replyOf(
-			await ctx.submit(newForm, {
-				when: "wed 19:00",
-				repeat: "once",
-				text: "Hello {{date}}",
-			}),
-		);
+		let draft = await ctx.fillMessage("wed 19:00", "Hello {{date}}");
 		expect(draft.text).toBe("Hello 14 October 2026");
 
 		// Add a mention on the draft
@@ -209,13 +214,7 @@ describe("preview vs saved vs posted after edit (#242)", () => {
 		expect(textField && "value" in textField ? textField.value : undefined).toBe(
 			`Hello {{date}} <@${PICKED}>`,
 		);
-		draft = replyOf(
-			await ctx.submit(edit1, {
-				when: "14 oct 2026 19:00",
-				repeat: "once",
-				text: `Hello there {{date}} <@${PICKED}>`,
-			}),
-		);
+		draft = replyOf(await ctx.submit(edit1, { text: `Hello there {{date}} <@${PICKED}>` }));
 		const expected2 = `Hello there 14 October 2026 <@${PICKED}>`;
 		expect(draft.text).toBe(expected2);
 
@@ -227,11 +226,9 @@ describe("preview vs saved vs posted after edit (#242)", () => {
 		});
 
 		// Second edit: tweak again
-		const edit2 = formOf(await ctx.click(saved2, "Edit"));
+		const opened2 = formOf(await ctx.click(saved2, "Edit"));
 		draft = replyOf(
-			await ctx.submit(edit2, {
-				when: "14 oct 2026 19:00",
-				repeat: "once",
+			await ctx.submit(opened2, {
 				text: `Hi {{date}} <@${PICKED}>`,
 			}),
 		);

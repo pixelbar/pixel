@@ -124,6 +124,7 @@ const submit = props.submit ?? "Submit";
 .px-modal__input--paragraph {
 	min-height: 80px;
 	align-items: flex-start;
+	white-space: pre-line;
 }
 .px-modal__chevron {
 	color: var(--ink-faint);

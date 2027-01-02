@@ -12,7 +12,12 @@ import {
 	toLocal,
 	WEEKDAYS,
 } from "../../core/recurrence.ts";
-import type { PostedPoll, Schedule, ScheduleStore } from "../../services/schedules.ts";
+import type {
+	PostedPoll,
+	Schedule,
+	ScheduleOutcome,
+	ScheduleStore,
+} from "../../services/schedules.ts";
 import type { AttendancePolls } from "./attendance.ts";
 import { clipToLimits } from "./limits.ts";
 
@@ -141,6 +146,11 @@ export async function runDue(deps: RunnerDeps, now: Date): Promise<void> {
 		deps.handled.add(key);
 		const fields = { id: schedule.id, channelId: schedule.channelId, kind: schedule.post.kind };
 		let polled: PostedPoll | undefined;
+		let outcome: ScheduleOutcome = {
+			at: due.at.toISOString(),
+			result: "skipped",
+			reason: "too_late",
+		};
 		try {
 			if (due.skipped > 0) {
 				log.warn(
@@ -153,9 +163,11 @@ export async function runDue(deps: RunnerDeps, now: Date): Promise<void> {
 					{ event: "schedule.skipped", ...fields, due: due.at.toISOString() },
 					"too late to post, skipped",
 				);
+				outcome = { at: due.at.toISOString(), result: "skipped", reason: "too_late" };
 			} else if (!(await deps.stillAllowed(schedule.createdBy.ref))) {
 				// Whoever made it can't schedule posts any more: stop it rather than post on their behalf.
-				deps.store.update(schedule.id, { paused: true });
+				outcome = { at: due.at.toISOString(), result: "paused", reason: "no_access" };
+				deps.store.update(schedule.id, { paused: true, lastOutcome: outcome });
 				log.warn(
 					{ event: "schedule.paused_no_access", ...fields, createdBy: schedule.createdBy.ref },
 					"paused: its creator no longer has access",
@@ -194,6 +206,7 @@ export async function runDue(deps: RunnerDeps, now: Date): Promise<void> {
 						};
 					}
 				}
+				outcome = { at: due.at.toISOString(), result: "posted" };
 				log.info(
 					{ event: "schedule.posted", ...fields, due: due.at.toISOString() },
 					"posted a scheduled post",
@@ -202,6 +215,7 @@ export async function runDue(deps: RunnerDeps, now: Date): Promise<void> {
 			}
 		} catch (error) {
 			// Never retried: a late repeat is worse than a missed one. The next occurrence tries again.
+			outcome = { at: due.at.toISOString(), result: "failed", reason: "error" };
 			log.error(
 				{ event: "schedule.failed", ...fields, err: error },
 				"couldn't post a scheduled post",
@@ -217,6 +231,7 @@ export async function runDue(deps: RunnerDeps, now: Date): Promise<void> {
 			else
 				deps.store.update(schedule.id, {
 					lastRunAt: due.at.toISOString(),
+					lastOutcome: outcome,
 					...(polled ? { lastPoll: polled } : {}),
 				});
 		} catch (error) {

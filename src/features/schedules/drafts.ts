@@ -1,10 +1,11 @@
 import { randomBytes } from "node:crypto";
 import type { AttendanceColour } from "../../core/channel-posts.ts";
 import type { ResolvedChannel } from "../../core/command.ts";
-import type { Weekday } from "../../core/recurrence.ts";
 
-export const REPEATS = ["once", "weekly", "fortnightly", "monthly", "every-2-months"] as const;
-export type Repeat = (typeof REPEATS)[number];
+/** A saved channel has no picker permissions. All channels are rechecked on Save. */
+export type DraftChannel = Pick<ResolvedChannel, "id" | "name"> & {
+	caller?: ResolvedChannel["caller"];
+};
 
 /**
  * A scheduled post being made or changed, before it's saved. Nothing in a draft
@@ -20,27 +21,21 @@ export type Draft = {
 	/** All destinations the prefilled content came from, even after repicking a channel. */
 	sourceChannels?: readonly string[];
 	kind: "message" | "poll" | "attendance";
-	/** As picked on the form, with what the person may do there. */
-	channel?: ResolvedChannel;
-	/** As typed. */
+	channel?: DraftChannel;
+	/** Keep both inputs verbatim so an invalid draft can reopen without losing a field. */
 	when: string;
-	/** On an edit: what `when` was filled in with. Unchanged means keep the timing. */
-	whenAsShown?: string;
-	repeat: Repeat;
-	/** For weekly and fortnightly. Unset means the first post's weekday. */
-	days?: readonly Weekday[];
+	closing: string;
+	/**
+	 * Fingerprint of timing fields when the draft was opened for edit. Matching it
+	 * means keep `savedStart` so posts don't move.
+	 */
+	timingAsShown?: string;
+	/** The schedule's start while editing, kept when timing is unchanged. */
+	savedStart?: string;
 	text: string;
 	question: string;
 	/** As typed: one per line. */
 	answers: string;
-	/** For polls: how the closing time is set. */
-	closeMode: "duration" | "day-time";
-	/** For duration mode: how long it stays open. */
-	durationHours: number;
-	/** For day-time mode: which weekday it closes. */
-	closeWeekday?: Weekday;
-	/** For day-time mode: what time it closes (HH:MM). */
-	closeTime?: string;
 	multiple: boolean;
 	/** For an attendance poll: which answers count as coming, by position. Unset means the first. */
 	counting?: readonly number[];
@@ -49,12 +44,12 @@ export type Draft = {
 	/** Unset means the start of the text. */
 	name?: string;
 	/**
-	 * For a poll: a reminder every day while it's open. `at` is as typed. The channel's
-	 * `caller` is set when it was picked on the form; an unchanged one from an edit has none.
+	 * For a poll: a reminder every day while it's open. Presets follow the post
+	 * channel until the user chooses a destination of their own.
 	 */
 	reminder?: {
 		at: string;
-		channel?: { id: string; name: string; caller?: ResolvedChannel["caller"] };
+		channel?: DraftChannel | "post";
 	};
 	/**
 	 * For an attendance poll: where and when the totals are posted. `at` is as typed
@@ -65,9 +60,24 @@ export type Draft = {
 		at: string;
 		statusText: string;
 		closedText: string;
-		channel: { id: string; name: string; caller?: ResolvedChannel["caller"] };
+		channel?: DraftChannel | "post";
 	};
 };
+
+export function destination(draft: Draft, channel: DraftChannel | "post" | undefined) {
+	return channel === "post" ? draft.channel : channel;
+}
+
+/** Submitting an unchanged prefilled picker keeps a preset following the poll. */
+export function pickedDestination(
+	draft: Draft,
+	previous: DraftChannel | "post" | undefined,
+	picked: ResolvedChannel | undefined,
+): DraftChannel | "post" | undefined {
+	if (previous === "post" && picked?.caller.canPost && picked.id === draft.channel?.id)
+		return "post";
+	return picked;
+}
 
 /** How long a draft lasts without being touched. */
 const DRAFT_MS = 30 * 60_000;

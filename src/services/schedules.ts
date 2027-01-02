@@ -25,6 +25,7 @@ export const MAX_MESSAGE_LENGTH = 2000;
 export const MAX_POLL_QUESTION = 300;
 export const MAX_POLL_ANSWER = 55;
 export const MAX_POLL_ANSWERS = 10;
+export const MAX_POLL_HOURS = 32 * 24;
 /** An attendance poll's button label (Discord allows 80; this keeps them readable). */
 export const MAX_ATTENDANCE_LABEL = 40;
 /** A results template, before tokens are filled. */
@@ -48,6 +49,11 @@ export type Schedule = {
 	createdAt: string;
 	/** The last occurrence handled (posted or skipped), so nothing is posted twice. */
 	lastRunAt: string | null;
+	/**
+	 * Bounded last delivery outcome for the owner (#303 / part of #285). Safe reason
+	 * codes only — never a post body or raw upstream error.
+	 */
+	lastOutcome?: ScheduleOutcome;
 	/** For a poll: a reminder posted every day while it's open, in another channel. */
 	reminder?: PollReminder;
 	/** For an attendance poll: where and when Pixel posts who's coming. */
@@ -91,6 +97,17 @@ export type PostedPoll = {
 	closesAt: string;
 };
 
+/** What happened the last time the runner handled an occurrence. */
+export type ScheduleOutcome = {
+	/** The occurrence's instant (ISO). */
+	at: string;
+	result: "posted" | "skipped" | "failed" | "paused";
+	/** Safe code only: `too_late`, `no_access`, `error`. */
+	reason?: "too_late" | "no_access" | "error";
+};
+
+export const OUTCOME_REASONS = ["too_late", "no_access", "error"] as const;
+
 const ID = /^[a-z0-9]{6}$/;
 const snowflake = z.string().regex(/^\d{17,20}$/);
 export const CLOCK = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -112,7 +129,7 @@ const postSchema = z.discriminatedUnion("kind", [
 		kind: z.literal("poll"),
 		question: z.string().min(1).max(MAX_POLL_QUESTION),
 		answers: z.array(z.string().min(1).max(MAX_POLL_ANSWER)).min(2).max(MAX_POLL_ANSWERS),
-		durationHours: z.number().int().min(1).max(768),
+		durationHours: z.number().int().min(1).max(MAX_POLL_HOURS),
 		multiple: z.boolean(),
 	}),
 	z
@@ -132,7 +149,7 @@ const postSchema = z.discriminatedUnion("kind", [
 				.refine((answers) => answers.some((a) => a.counts), {
 					error: "at least one answer must count as coming",
 				}),
-			durationHours: z.number().int().min(1).max(768).optional(),
+			durationHours: z.number().int().min(1).max(MAX_POLL_HOURS).optional(),
 			closeAt: z
 				.strictObject({
 					weekday: z.enum(WEEKDAYS),
@@ -179,6 +196,26 @@ const postedPollSchema = z.strictObject({
 	closesAt: z.iso.datetime(),
 });
 
+const outcomeSchema = z.strictObject({
+	at: z.iso.datetime(),
+	result: z.enum(["posted", "skipped", "failed", "paused"]),
+	reason: z.enum(OUTCOME_REASONS).optional(),
+});
+
+// Delivery history is optional. Keeping it outside schedules.yaml means a
+// rollback to a version with a strict schedule schema still runs every post.
+const historySchema = z
+	.array(
+		z.strictObject({
+			id: z.string().regex(ID),
+			createdAt: z.iso.datetime(),
+			lastRunAt: z.iso.datetime().nullable(),
+			paused: z.boolean(),
+			lastOutcome: outcomeSchema,
+		}),
+	)
+	.max(MAX_SCHEDULES);
+
 const scheduleSchema = z
 	.strictObject({
 		id: z.string().regex(ID),
@@ -194,6 +231,8 @@ const scheduleSchema = z
 		createdBy: z.strictObject({ ref: z.string().min(1).max(64), name: z.string().max(100) }),
 		createdAt: z.iso.datetime(),
 		lastRunAt: z.iso.datetime().nullable(),
+		// Read inline outcomes from earlier builds of #304 until the next save.
+		lastOutcome: outcomeSchema.optional(),
 		reminder: reminderSchema.optional(),
 		results: resultsSchema.optional(),
 		lastPoll: postedPollSchema.optional(),
@@ -314,7 +353,31 @@ export class ScheduleStore {
 		if (new Set(ids).size !== ids.length)
 			return this.#broken(`${this.#file} repeats a schedule id`);
 		this.#schedules = result.data.schedules as Schedule[];
+		this.#loadHistory(`${this.#file}.outcomes`);
 		return undefined;
+	}
+
+	#loadHistory(file: string): void {
+		try {
+			const history = historySchema.parse(parse(readFileSync(file, "utf8")));
+			for (const schedule of this.#schedules) {
+				// Ignore a stale cache after a rollback, failed write or ID reuse.
+				const entry = history.find(
+					(item) =>
+						item.id === schedule.id &&
+						item.createdAt === schedule.createdAt &&
+						item.lastRunAt === schedule.lastRunAt &&
+						item.paused === schedule.paused,
+				);
+				if (entry) schedule.lastOutcome ??= entry.lastOutcome;
+			}
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
+			this.#logger.warn(
+				{ event: "schedules.history_unreadable" },
+				"ignoring invalid schedule history",
+			);
+		}
 	}
 
 	#broken(problem: string): string {
@@ -327,7 +390,8 @@ export class ScheduleStore {
 			try {
 				mkdirSync(dirname(this.#file), { recursive: true });
 				const temp = `${this.#file}.tmp`;
-				writeFileSync(temp, HEADER + stringify({ schedules: next }));
+				const schedules = next.map(({ lastOutcome: _, ...schedule }) => schedule);
+				writeFileSync(temp, HEADER + stringify({ schedules }));
 				renameSync(temp, this.#file);
 			} catch (error) {
 				this.#logger.error(
@@ -335,6 +399,20 @@ export class ScheduleStore {
 					"couldn't save the schedules",
 				);
 				throw new ScheduleStoreError("Couldn't save the schedules, so nothing was changed.");
+			}
+			// A history failure must never prevent recording an already sent post.
+			try {
+				const file = `${this.#file}.outcomes`;
+				const history = next.flatMap(({ id, createdAt, lastRunAt, paused, lastOutcome }) =>
+					lastOutcome ? [{ id, createdAt, lastRunAt, paused, lastOutcome }] : [],
+				);
+				writeFileSync(`${file}.tmp`, stringify(history));
+				renameSync(`${file}.tmp`, file);
+			} catch {
+				this.#logger.warn(
+					{ event: "schedules.history_save_failed" },
+					"couldn't save schedule history",
+				);
 			}
 		}
 		this.#schedules = next;

@@ -96,6 +96,10 @@ describe("runDue", () => {
 		await run(plus(40_000));
 		expect(posted).toEqual([["100000000000000050", { kind: "message", text: "Hello" }]]);
 		expect(store.get(s.id)?.lastRunAt).toBe(WED_19.toISOString());
+		expect(store.get(s.id)?.lastOutcome).toEqual({
+			at: WED_19.toISOString(),
+			result: "posted",
+		});
 		expect(reporter.breadcrumb).toHaveBeenCalledWith(
 			"schedule",
 			`posted ${s.id}`,
@@ -130,6 +134,11 @@ describe("runDue", () => {
 		await tooLate.run(plus(LATE_LIMIT_MS + 1000));
 		expect(tooLate.posted).toEqual([]);
 		expect(tooLate.store.get(s.id)?.lastRunAt).toBe(WED_19.toISOString());
+		expect(tooLate.store.get(s.id)?.lastOutcome).toEqual({
+			at: WED_19.toISOString(),
+			result: "skipped",
+			reason: "too_late",
+		});
 		expect(tooLate.warn).toHaveBeenCalledWith(
 			expect.objectContaining({ event: "schedule.skipped" }),
 			expect.any(String),
