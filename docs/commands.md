@@ -189,33 +189,54 @@ If you lose access, choose **Delete an unavailable schedule…**. Pick your sche
 
 <PxPanel
 	command="/schedule"
-	:embeds="[{ title: 'Scheduled posts', lines: ['**3** scheduled · **2** yours · **1** paused', 'Choose one to see what it will post, change it or delete it.', 'Times are in Europe/Amsterdam.'] }]"
-	:rows="[[{ select: 'Choose a schedule…' }], [{ label: 'New message', style: 'primary' }, { label: 'New poll' }, { label: 'New attendance poll' }]]"
-	caption="The menu lists visible schedules and offers New message, New poll and New attendance poll."
+	:embeds="[{ title: 'Scheduled posts', lines: ['**3** scheduled · **2** yours · **1** paused', 'Choose one to see what it will post, change it or delete it.', 'Times are in Europe/Amsterdam. Review your draft before saving.', '**Weeknight** and **Weekend** start weekly attendance polls with reminders and results.'] }]"
+	:rows="[[{ select: 'Choose a schedule…' }], [{ label: 'New message', style: 'primary' }, { label: 'New poll' }, { label: 'New attendance poll' }], [{ label: 'Weeknight (Mon→Wed)' }, { label: 'Weekend (Fri→Sun)' }]]"
+	caption="Choose a schedule, start a new message or poll, or use a weekly attendance preset."
 />
 
-**New message**, **New poll** and **New attendance poll** open a **draft** on one screen. Use **Edit content**, **Edit timing** and **Edit channel** (and **Poll options** for polls). Timing asks **Once or repeating?** first: once is a date and time; weekly or every 2 weeks is which days plus a time (no separate date); monthly is the day of the month plus a time. A one-off When is a day, a time or both, such as `wed 1900`, `14th oct 19:00`, `tomorrow noon`, `tonight 8`, `next fri`, `now` or `in 1 hour`. Date tokens like <code v-pre>{{date}}</code> are filled in when it's posted. The draft leads with a plain summary, for example "Would post every Friday at 08:00 in #general, next on Fri 16 Oct".
+Choose **New message**, **New poll** or **New attendance poll**. One form asks where to post, what to say and when to send it. For polls, enter the question, answers and voting deadline in the same form.
+
+In **Post when**, type a day and time for a single post or include how often it repeats. All times are in Europe/Amsterdam.
+
+| To post | Enter |
+| --- | --- |
+| Once | `tomorrow noon`, `Fri 9am` or `in 1 hour` |
+| Every week | `every Mon, Wed at 09:00` |
+| Every two weeks | `every other Friday at 09:00` |
+| Monthly | `monthly on the 14th at 09:00` |
+| Every two months | `every 2 months on the 14th at 09:00` |
+
+`Wed midnight` means the end of Wednesday, the same as `Thu 00:00`. For a monthly repeat, use `00:00` on the date when the new day starts.
+
+For **Voting closes**, enter a whole-hour duration from `1 hour` to `32 days`. Attendance polls also accept a weekday and time together, like `Wednesday 17:00`. Pixel uses the next matching time after each post. If it posts on Wednesday at 19:00, that deadline falls on **the following Wednesday**.
+
+<PxModal
+	title="New attendance poll"
+	:fields="[
+		{ label: 'Channel', hint: 'The poll, reminders and results go here. You can change their channels in Poll options.', kind: 'picker', value: '#general' },
+		{ label: 'Question', hint: 'Use {{date}} for the posting date or {{date+2}} for two days later.', kind: 'text', value: 'Who\'s coming?', filled: true },
+		{ label: 'Answers, one per line', hint: '1–5 buttons, up to 40 characters each. The first counts as coming unless changed in Poll options.', kind: 'paragraph', value: 'Coming\nNot coming', filled: true },
+		{ label: 'Post when', hint: 'In Europe/Amsterdam. Use “Fri 9am” once, “every Fri 9am” weekly or “monthly 14th 9am”.', kind: 'text', value: 'Every Monday at 09:00', filled: true },
+		{ label: 'Voting closes', hint: 'Use “1 day” for 24 hours after posting or “Wed 17:00” for the next Wednesday at 17:00.', kind: 'text', value: 'Wednesday 17:00', filled: true },
+	]"
+	caption="The Weeknight preset asks who's coming in #general every Monday at 09:00. Voting closes on Wednesday at 17:00."
+/>
+
+**Submit** opens a private preview. Check the next posting date and, for polls, the closing date. Pixel fills in tokens like <code v-pre>{{date}}</code> for that post. If a check fails, **Fix it** reopens the form with your answers. If Pixel temporarily cannot check channel access, **Try again** checks the draft without saving. Use **Edit details** to make changes or **Save** to confirm.
 
 <PxPanel
 	command="/schedule"
 	:content="['Pizza night tonight! Doors open at 19:00.']"
-	:embeds="[{ title: 'New message', lines: ['Nothing is saved until you press **Save**.', '', 'Would post every Wednesday at **19:00** in #general, next on **Wed 14 Oct**', 'Above is what it will post, with dates filled in. Pings don\'t fire here.'], fields: [{ name: 'Content', value: 'Pizza night tonight! Doors open at 19:00.' }, { name: 'Timing', value: 'Weekly on Wednesday' }, { name: 'Channel', value: '#general', inline: true }, { name: 'What', value: 'A message', inline: true }] }]"
-	:rows="[[{ label: 'Edit content' }, { label: 'Edit timing' }, { label: 'Edit channel' }], [{ label: 'Mention someone…' }], [{ label: 'Save', style: 'success' }, { label: 'Rename' }, { label: 'Cancel' }]]"
-	caption="A draft: summary line, Content / Timing / Channel sections, and one Save."
+	:embeds="[{ title: 'New message', lines: ['Would post every Wednesday at **19:00** in #general, next on **Wed 14 Oct**', '', 'Above is what it will post, with dates filled in. Pings don\'t fire here.', 'Nothing is saved until you press **Save**.'] }]"
+	:rows="[[{ label: 'Edit details' }, { label: 'Mention someone…' }, { label: 'Rename' }], [{ label: 'Save', style: 'success' }, { label: 'Cancel' }]]"
+	caption="The message preview shows the next post. Edit details opens the same form again. Save confirms the schedule."
 />
 
-<PxModal
-	title="Weekly"
-	:fields="[
-		{ label: 'Which days?', hint: 'No separate date — the next run is taken from these and the time.', kind: 'radio', choices: ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'], picked: 'Wednesday' },
-		{ label: 'Time', hint: 'Time of day in Europe/Amsterdam.', kind: 'text', value: '19:00' },
-	]"
-	caption="Weekly timing: days and a time only, so they can't disagree with a separate When date."
-/>
+For a regular poll, **Poll options** lets you allow **Several answers** per voter and set **Reminders**. Choose a time and channel for a daily link while voting is open. Clear the time to stop reminders.
 
-**Mentions.** A message pings the people (`<@id>`) and roles (`<@&id>`) in it, and `@everyone` or `@here` if you could use those in that channel yourself. Typing `@name` in the form stays plain text, because Discord only turns it into a mention in the chat box, so use **Mention someone…** to pick a person: it adds their mention to the end of the message, and you can move it in **Edit content**. When the post goes out, Pixel checks again what you may ping there: if you can no longer post in that channel, or have left the server, nobody is pinged. A role only pings if it's set to be mentionable, or Pixel has Mention Everyone in that channel. Polls and attendance polls never ping.
+**Mentions.** A message pings the people (`<@id>`) and roles (`<@&id>`) in it, and `@everyone` or `@here` if you could use those in that channel yourself. Typing `@name` in the form stays plain text, because Discord only turns it into a mention in the chat box, so use **Mention someone…** to pick a person: it adds their mention to the end of the message, and you can move it in **Edit details**. When the post goes out, Pixel checks again what you may ping there: if you can no longer post in that channel, or have left the server, nobody is pinged. A role only pings if it's set to be mentionable, or Pixel has Mention Everyone in that channel. Polls and attendance polls never ping.
 
-**Save** checks your current permissions for the post, reminders and results, then saves the schedule. A schedule shows the same summary line, what it will post next and its next few times. The list shows each schedule's next run and its last outcome (posted, skipped, failed or paused). If you made it, you can **Edit** it (the same one-screen draft, with **Save** again), **Pause** or **Resume** it, and **Delete** it (Pixel asks first). Someone else's is read-only.
+**Save** checks your current permissions for the post, reminders and results, then saves the schedule. A schedule shows the same summary line, what it will post next and its next few times. The list shows each schedule's next run and its last outcome (posted, skipped, failed or paused). If you made it, you can **Edit** it (the same form with your saved settings), **Pause** or **Resume** it, and **Delete** it (Pixel asks first). Someone else's is read-only.
 
 <PxPanel
 	command="/schedule"
@@ -227,14 +248,14 @@ If you lose access, choose **Delete an unavailable schedule…**. Pick your sche
 
 #### Attendance polls
 
-An **attendance poll** is for "who's coming?". A Discord poll always ends by announcing a winner ("the winner is No with 30%"). Pixel counts an attendance poll itself, so it ends with how many are coming instead. **Edit content** asks for the question and 1 to 5 answers, one per line, such as `Coming` and `Not coming`, or just `I'm coming`. Each answer becomes a button. New attendance drafts offer **Weeknight (Mon→Wed)** and **Weekend (Fri→Sun)** presets. Both post at 09:00 and remind daily at 12:00. On the closing day, Pixel posts totals so far at 16:00 and final totals at 17:00. Reminders and results use the poll channel unless you pick another one. You can adjust the times before or after choosing a channel.
+An **attendance poll** shows how many people are coming. Each answer becomes a button. Start with **New attendance poll** for a question and two editable answers, or choose a preset on the main list.
 
-On **Poll options**, choose **which answers count as coming** (the first one does to begin with) and when it closes. **Closing** lets you pick between two modes:
+- **Weeknight (Mon→Wed)** posts every Monday at 09:00 and closes Wednesday at 17:00.
+- **Weekend (Fri→Sun)** posts every Friday at 09:00 and closes Sunday at 17:00.
 
-- **Duration mode**: the poll closes after a fixed time from when it's posted (1 hour, 1 day, 1 week…). Pick the duration from the menu.
-- **Day & time mode**: the poll closes at a fixed weekday and time (e.g. Wednesday 23:59). Pick the weekday from the menu, then press **Closing** to set the time. For recurring schedules, the poll closes at the next occurrence of that day and time after each post.
+Both presets remind people daily at 12:00, post totals at 16:00 on the closing day and post final totals when voting closes. They use the poll channel unless you choose another. Adjust these settings in **Poll options** before saving. You can also choose which answers count as coming. The first one counts by default.
 
-**Colours** picks each answer's button colour: grey (the default), blue, green or red. **Results** picks a channel for the totals: the totals so far at a time on the day it closes (say `17:00` for a poll open until midnight), and the final totals when it closes. You write what they say, with <code v-pre>{{count}}</code>, <code v-pre>{{names}}</code>, <code v-pre>{{question}}</code>, <code v-pre>{{link}}</code> and the date tokens, for example <code v-pre>Poll is closed - {{count}} people are coming to the Pixelbar!</code> In the poll's own channel they're posted as replies to the poll; in another channel, use <code v-pre>{{link}}</code> to point back to it. Leave Results off and the totals only show on the poll. Reminders work as for a poll.
+**Colours** picks each answer's button colour: grey (the default), blue, green or red. **Results** picks a channel for the totals: the totals so far at a time on the day it closes (say `17:00` for a poll open until midnight), and the final totals when it closes. You write what they say, with <code v-pre>{{count}}</code>, <code v-pre>{{names}}</code>, <code v-pre>{{question}}</code>, <code v-pre>{{link}}</code> and the date tokens, for example <code v-pre>Poll is closed - {{count}} people are coming to the Pixelbar!</code> In the poll's own channel they're posted as replies to the poll; in another channel, use <code v-pre>{{link}}</code> to point back to it. Leave Results off and the totals only show on the poll. Turn on **Reminders** to send a daily link while voting is open. Clear the reminder time to turn it off.
 
 <PxPanel
 	command="/schedule"
