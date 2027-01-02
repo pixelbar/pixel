@@ -11,6 +11,8 @@ Until 1.0.0, releases stay on 0.x: `Added` bumps minor, `Fixed`/`Changed` (and t
 
 ### Fixed
 
+- **/schedule: changing When on a single-day weekly (or fortnightly) schedule moves the repeat day with it** when **Which days?** wasn't changed in that edit (#301). Multi-day repeats keep their chosen days; the draft warns when When falls on a weekday that isn't one of them. `schedule.edited` logs now include the saved start, recurrence kind and repeat days.
+
 - **Door control after a missing `home-switches.state`:** Pixel still starts with doors and the gate off (the deliberate fail-closed from #288), but now logs `home.kind_switch_missing` so operators can see why. `/park`'s `parking.gate_failed` log message matches the real reason (for example `off`) instead of always saying "not confirmed" (#299, Sentry PIXEL-2V).
 
 ### Changed

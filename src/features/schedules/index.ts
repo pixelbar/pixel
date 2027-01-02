@@ -265,6 +265,35 @@ export function createSchedulesFeature(deps: SchedulesDeps): Feature {
 		}
 	}
 
+	/**
+	 * For a weekly/fortnightly draft that repeats on one day: if When moved to
+	 * another weekday and Which days? wasn't set by hand, move that day with it
+	 * (#301). Multi-day choices and an explicit Which days? stay as picked.
+	 */
+	function daysForDraft(
+		draft: Draft,
+		repeat: Repeat,
+		when: string,
+	): { days: readonly Weekday[] | undefined; daysExplicit: boolean | undefined } {
+		if (repeat !== "weekly" && repeat !== "fortnightly") {
+			return { days: undefined, daysExplicit: undefined };
+		}
+		const current = draft.days;
+		if (draft.daysExplicit || !current || current.length !== 1) {
+			return { days: current, daysExplicit: draft.daysExplicit };
+		}
+		if (when.trim() === (draft.whenAsShown ?? "").trim()) {
+			return { days: current, daysExplicit: draft.daysExplicit };
+		}
+		const read = readWhen(when, now(), zone);
+		if (!read.ok) return { days: current, daysExplicit: draft.daysExplicit };
+		const weekday = weekdayOf(read.at);
+		return {
+			days: weekday === current[0] ? current : [weekday],
+			daysExplicit: draft.daysExplicit,
+		};
+	}
+
 	/** The timing a draft asks for: new, or on top of the schedule it changes. */
 	function timingOf(
 		draft: Draft,
@@ -740,10 +769,13 @@ export function createSchedulesFeature(deps: SchedulesDeps): Feature {
 			preview = interpolateChannelPost(ready.post, (text) =>
 				deps.interpolator.interpolate(text, occurrence),
 			);
+			const timingLine = `**#${escapeMarkdown(ready.channel.name)}** · ${editing ? "next" : "first"} post **${describeWhen(toLocal(occurrence, zone))}** (${zone}) · ${repeatLabel({ start: formatLocal(ready.start), recurrence: ready.recurrence })}`;
+			const whenDayMismatch = weeklyWhenDayMismatch(ready.start, ready.recurrence);
 			lines.push(
 				`Nothing is saved until you press **${saveLabel}**.`,
 				"",
-				`**#${escapeMarkdown(ready.channel.name)}** · ${editing ? "next" : "first"} post **${describeWhen(toLocal(occurrence, zone))}** (${zone}) · ${repeatLabel({ start: formatLocal(ready.start), recurrence: ready.recurrence })}`,
+				timingLine,
+				...(whenDayMismatch ? [whenDayMismatch] : []),
 				draft.kind === "message"
 					? "Above is what it will post, with dates filled in. Pings don't fire here."
 					: "Below is the poll it will post, with dates filled in.",
@@ -1309,6 +1341,9 @@ export function createSchedulesFeature(deps: SchedulesDeps): Feature {
 				event: "schedule.edited",
 				id: updated.id,
 				kind: post.kind,
+				start: updated.start,
+				recurrence: recurrence.kind,
+				...(recurrence.kind === "weekly" ? { days: [...recurrence.days] } : {}),
 				...actorLogFields(ctx.principal),
 			},
 			"edited a schedule",
@@ -1517,12 +1552,14 @@ export function createSchedulesFeature(deps: SchedulesDeps): Feature {
 			],
 			async (ctx, draft) => {
 				const repeat = ctx.args.repeat as Repeat;
+				const when = String(ctx.args.when);
+				const { days, daysExplicit } = daysForDraft(draft, repeat, when);
 				const updated = drafts.update(draft, {
 					channel: ctx.channels.channel,
-					when: String(ctx.args.when),
+					when,
 					repeat,
-					// Days only mean something for a weekly repeat.
-					...(repeat === "weekly" || repeat === "fortnightly" ? {} : { days: undefined }),
+					days,
+					daysExplicit,
 					...(draft.kind === "message"
 						? { text: String(ctx.args.text ?? "") }
 						: {
@@ -1539,7 +1576,9 @@ export function createSchedulesFeature(deps: SchedulesDeps): Feature {
 			async (ctx, draft) => {
 				const days = parseDays(String(ctx.args.days));
 				if (!days || days.length === 0) throw new UserFacingError("Choose at least one day.");
-				return { reply: await draftPanel(drafts.update(draft, { days })) };
+				return {
+					reply: await draftPanel(drafts.update(draft, { days, daysExplicit: true })),
+				};
 			},
 		),
 		onDraft(
@@ -1884,6 +1923,18 @@ function repeatOf(recurrence: Recurrence): Repeat {
 		default:
 			return "once";
 	}
+}
+
+/**
+ * When a weekly/fortnightly start falls on a weekday that isn't one of the
+ * repeat days (common after editing When without changing Which days?), spell
+ * that out on the draft so it isn't missed (#301).
+ */
+function weeklyWhenDayMismatch(start: LocalDateTime, recurrence: Recurrence): string | undefined {
+	if (recurrence.kind !== "weekly") return undefined;
+	const whenDay = weekdayOf(start);
+	if (recurrence.days.includes(whenDay)) return undefined;
+	return `⚠️ **When** is a **${WEEKDAY_NAMES[whenDay]}**, but it repeats on **${listDays(recurrence.days)}** — pick matching days under **Which days?**, or the posts stay on those days.`;
 }
 
 function ordinal(n: number): string {
