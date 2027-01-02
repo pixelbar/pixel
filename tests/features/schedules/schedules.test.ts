@@ -1719,9 +1719,115 @@ describe("editing", () => {
 			lastRunAt: "2026-10-07T17:00:00.000Z",
 		});
 		expect(ctx.info).toHaveBeenCalledWith(
-			expect.objectContaining({ event: "schedule.edited", id }),
+			expect.objectContaining({
+				event: "schedule.edited",
+				id,
+				start: "2026-10-14T19:00",
+				recurrence: "weekly",
+				days: ["wed"],
+			}),
 			"edited a schedule",
 		);
+	});
+
+	it("moves a single-day weekly repeat with When when Which days? wasn't touched (#301)", async () => {
+		const ctx = setup();
+		// Saturday 08:00 weekly — the real case was Sat → Fri via When only.
+		const { id } = add(ctx.store, {
+			start: "2026-10-17T08:00",
+			recurrence: { kind: "weekly", everyWeeks: 1, days: ["sat"] },
+		});
+		const form = await editForm(ctx, id);
+		const draft = replyOf(
+			await ctx.submit(form, {
+				when: "fri 08:00",
+				repeat: "weekly",
+				text: "Pizza night tonight!",
+			}),
+		);
+		expect(said(draft.embeds?.[0])).toContain("weekly on Friday");
+		expect(said(draft.embeds?.[0])).toContain("next post **Fri 16 Oct 2026, 08:00**");
+		expect(
+			selectOf(draft, "Which days?")
+				?.options.filter((o) => o.selected)
+				.map((o) => o.value),
+		).toEqual(["fri"]);
+		const saved = replyOf(await ctx.click(draft, "Save"));
+		expect(said(saved.embeds?.[0])).toContain("Weekly on Friday");
+		expect(ctx.store.get(id)).toMatchObject({
+			start: "2026-10-16T08:00",
+			recurrence: { kind: "weekly", everyWeeks: 1, days: ["fri"] },
+		});
+		expect(ctx.info).toHaveBeenCalledWith(
+			expect.objectContaining({
+				event: "schedule.edited",
+				id,
+				start: "2026-10-16T08:00",
+				recurrence: "weekly",
+				days: ["fri"],
+			}),
+			"edited a schedule",
+		);
+	});
+
+	it("keeps multi-day weekly repeats when When changes, and flags a mismatched day (#301)", async () => {
+		const ctx = setup();
+		const { id } = add(ctx.store, {
+			start: "2026-10-14T19:00",
+			recurrence: { kind: "weekly", everyWeeks: 1, days: ["wed", "sat"] },
+		});
+		const form = await editForm(ctx, id);
+		const draft = replyOf(
+			await ctx.submit(form, {
+				when: "fri 19:00",
+				repeat: "weekly",
+				text: "Pizza night tonight!",
+			}),
+		);
+		expect(said(draft.embeds?.[0])).toContain("weekly on Wednesday and Saturday");
+		expect(said(draft.embeds?.[0])).toMatch(/When.*Friday.*Wednesday and Saturday/s);
+		expect(
+			selectOf(draft, "Which days?")
+				?.options.filter((o) => o.selected)
+				.map((o) => o.value),
+		).toEqual(["wed", "sat"]);
+		await ctx.click(draft, "Save");
+		expect(ctx.store.get(id)).toMatchObject({
+			start: "2026-10-16T19:00",
+			recurrence: { kind: "weekly", everyWeeks: 1, days: ["wed", "sat"] },
+		});
+	});
+
+	it("keeps Which days? after an explicit pick when When later changes (#301)", async () => {
+		const ctx = setup();
+		const { id } = add(ctx.store, {
+			start: "2026-10-17T08:00",
+			recurrence: { kind: "weekly", everyWeeks: 1, days: ["sat"] },
+		});
+		const form = await editForm(ctx, id);
+		const whenField = form.fields.find((f) => f.name === "when");
+		const when = (whenField?.kind === "text" && whenField.value) || "17 oct 2026 08:00";
+		const opened = replyOf(
+			await ctx.submit(form, { when, repeat: "weekly", text: "Pizza night tonight!" }),
+		);
+		const kept = replyOf(await ctx.click(opened, "Which days?", ["wed"]));
+		expect(said(kept.embeds?.[0])).toContain("weekly on Wednesday");
+		const again = formOf(await ctx.click(kept, "Edit details"));
+		const draft = replyOf(
+			await ctx.submit(again, {
+				when: "fri 08:00",
+				repeat: "weekly",
+				text: "Pizza night tonight!",
+			}),
+		);
+		expect(said(draft.embeds?.[0])).toContain("weekly on Wednesday");
+		expect(said(draft.embeds?.[0])).toMatch(/When.*Friday.*Wednesday/s);
+		await ctx.click(draft, "Save");
+		expect(ctx.store.get(id)?.recurrence).toEqual({
+			kind: "weekly",
+			everyWeeks: 1,
+			days: ["wed"],
+		});
 	});
 
 	it("refreshes an auto-name when the text changes, and keeps edit preview matching the saved view (#242)", async () => {

@@ -29,6 +29,11 @@ export type Draft = {
 	repeat: Repeat;
 	/** For weekly and fortnightly. Unset means the first post's weekday. */
 	days?: readonly Weekday[];
+	/**
+	 * True once the person set **Which days?** on this draft. Stops a When change
+	 * from moving a single-day weekly/fortnightly repeat to the new weekday (#301).
+	 */
+	daysExplicit?: boolean;
 	text: string;
 	question: string;
 	/** As typed: one per line. */
